@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://meridian-synth.meridian-almanac.workers.dev; base-uri 'self'; form-action 'none';" />
+  <title>Meridian · Celestial &amp; Personality Almanac</title>
+  <link rel="stylesheet" href="./assets/styles.css" />
+</head>
+<body>
+  <div id="appShell" data-theme="night">
+    <div class="container-shell stack-lg">
+
+      <!-- Editorial Almanac Header -->
+      <header class="stack-md">
+        <div class="header-top">
+          <div>
+            <div class="title-row">
+              <h1 class="editorial-serif brand-title">Meridian</h1>
+              <span id="headerBadge" class="badge-chip"></span>
+              <span id="synthStatusChip" class="status-chip hidden"></span>
+            </div>
+            <p id="birthSubtitle" class="subtitle-muted"></p>
+          </div>
+
+          <!-- Mode Switcher, Person Switcher, Settings, Share, & Theme -->
+          <div class="controls-cluster">
+            <div class="segmented-pill" role="group" aria-label="Solo or Couple Mode">
+              <button id="modeSoloBtn" type="button" data-action="set-mode" data-mode="solo" class="seg-btn active">Solo</button>
+              <button id="modeCoupleBtn" type="button" data-action="set-mode" data-mode="couple" class="seg-btn">Couple</button>
+            </div>
+
+            <div id="personSwitcherWrap" class="segmented-pill hidden" role="group" aria-label="Switch Person"></div>
+
+            <button type="button" data-action="open-modal" class="almanac-pill-active ctrl-btn">
+              &#9881; Birth &amp; Type
+            </button>
+
+            <button type="button" data-action="copy-share" class="almanac-pill ctrl-btn" title="Copy opt-in shareable chart link">
+              Share Link
+            </button>
+
+            <button id="themeToggleBtn" type="button" data-action="toggle-theme" class="almanac-pill ctrl-btn" aria-label="Toggle Night Sky or Parchment palette">
+              <span id="themeIcon">&#9728;</span>
+              <span id="themeLabel">Parchment</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Big Three + Mind & Drive Strip -->
+        <div id="portraitStrip" class="almanac-card portrait-strip"></div>
+
+        <!-- Navigation Tabs (3 in Solo Mode, 4 in Couple Mode) -->
+        <nav id="tabsNav" class="tabs-nav" aria-label="Almanac Views"></nav>
+      </header>
+
+      <!-- Main View Mount -->
+      <main id="mainView" class="stack-lg"></main>
+    </div>
+
+    <!-- Mobile Jump Button -->
+    <button id="mobileWheelJump" type="button" data-action="scroll-wheel" class="mobile-jump-fab hidden">
+      &uarr; Back to Wheel
+    </button>
+
+    <!-- Setup Modal Mount -->
+    <div id="setupModalWrap" class="hidden"></div>
+
+    <!-- Copy / Action Toast -->
+    <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script src="./vendor/astronomy.browser.min.js"></script>
+  <script type="module" src="./src/ui.js"></script>
+</body>
+</html>

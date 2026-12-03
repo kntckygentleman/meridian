@@ -1,0 +1,36 @@
+{
+  "sagan": {
+    "id": "sagan",
+    "label": "Carl Sagan",
+    "dateStr": "1934-11-09",
+    "timeStr": "17:05",
+    "timeUnknown": false,
+    "cityLabel": "Brooklyn, NY, US",
+    "lat": 40.6501,
+    "lon": -73.9496,
+    "ianaTz": "America/New_York",
+    "manualOffsetMinutes": -300,
+    "houseSystem": "whole-sign",
+    "mbti": "ENTP",
+    "ennCore": 5,
+    "ennWing": "5w6",
+    "instinct": "sp/so"
+  },
+  "leguin": {
+    "id": "leguin",
+    "label": "Ursula K. Le Guin",
+    "dateStr": "1929-10-21",
+    "timeStr": "04:00",
+    "timeUnknown": false,
+    "cityLabel": "Berkeley, CA, US",
+    "lat": 37.8716,
+    "lon": -122.2727,
+    "ianaTz": "America/Los_Angeles",
+    "manualOffsetMinutes": -480,
+    "houseSystem": "whole-sign",
+    "mbti": "INFP",
+    "ennCore": 4,
+    "ennWing": "4w5",
+    "instinct": "sp/sx"
+  }
+}
