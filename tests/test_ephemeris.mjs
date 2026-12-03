@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
-import vm from "node:vm";
 
 import { computeBodies, resolveBirthUtc } from "../src/ephemeris.js";
 import { computeAnglesAndHouses } from "../src/houses.js";
@@ -11,11 +11,8 @@ import { applyBaselineSynthesis } from "../src/fallback-synthesis.js";
 import { decodeShareFragment, encodeShareFragment } from "../src/api.js";
 
 const rootDir = path.resolve(import.meta.dirname, "..");
-const astroCode = fs.readFileSync(path.join(rootDir, "vendor/astronomy.browser.min.js"), "utf8");
-const sandbox = { window: {} };
-vm.createContext(sandbox);
-vm.runInContext(`${astroCode}\nwindow.Astronomy = Astronomy;`, sandbox);
-const Astronomy = sandbox.window.Astronomy;
+const require = createRequire(import.meta.url);
+const Astronomy = require("../vendor/astronomy.browser.min.js");
 
 const chironTable = JSON.parse(fs.readFileSync(path.join(rootDir, "data/chiron_1920_2040.json"), "utf8"));
 const samples = JSON.parse(fs.readFileSync(path.join(rootDir, "data/samples.json"), "utf8"));
