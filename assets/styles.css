@@ -558,14 +558,28 @@ html, body {
 
 .input-box, .select-box {
   width: 100%;
-  min-height: 40px;
+  min-height: 42px;
   padding: 8px 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background: var(--surface-soft);
   color: var(--ink);
-  font-size: 0.88rem;
+  font-size: 1rem;
   font-family: inherit;
+}
+
+.sample-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  font-size: 0.85rem;
+  color: var(--ink);
 }
 
 .input-box:focus, .select-box:focus {
@@ -627,6 +641,42 @@ html, body {
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px solid var(--border-strong);
+}
+
+.city-status-ok {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--earth);
+  margin-top: 5px;
+}
+
+.city-status-pending {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  margin-top: 5px;
+}
+
+.preview-banner {
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 0.82rem;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  color: var(--ink);
+}
+
+.error-banner {
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--fire) 16%, var(--surface));
+  border: 1px solid var(--fire);
+  color: var(--fire);
+}
+
+.city-option.highlighted {
+  background: var(--accent-soft);
 }
 
 .toast-banner {

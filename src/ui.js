@@ -1,8 +1,8 @@
 // Meridian UI Controller: Solo & Couple Modes, Interactive SVG Natal & Synastry Wheels,
-// Progressive 4-Control Setup Modal, UTC Offset Pill, and Live Gemini 4 Hydrogen Upgrade.
+// Focus-Safe Setup Modal with Top-Level Name Field, Auto-Matching City Search,
+// Live Sun/Moon/Rising Preview, and Gemini 4 Hydrogen Progressive Synthesis.
 
 import {
-  PLANET_META,
   SIGNS,
   computeBodies,
   formatLon,
@@ -10,7 +10,7 @@ import {
   normalizeDeg,
   resolveBirthUtc
 } from "./ephemeris.js";
-import { computeAnglesAndHouses } from "./houses.js";
+import { computeAnglesAndHouses, ordinalHouse } from "./houses.js";
 import {
   ASPECT_META,
   PLANET_IDS,
@@ -27,6 +27,7 @@ import {
   describeMindHeadline,
   describeTypologyBadge
 } from "./typology.js";
+import { matchBestCity, searchCities } from "./cities-search.js";
 import { applyBaselineSynthesis } from "./fallback-synthesis.js";
 import {
   decodeShareFragment,
@@ -38,7 +39,8 @@ import {
   mergeAiProfileData
 } from "./api.js";
 
-const STORAGE_KEY = "meridian_almanac_state_v1";
+const STORAGE_KEY = "meridian_almanac_state_v2";
+const LEGACY_STORAGE_KEY = "meridian_almanac_state_v1";
 
 const ELEMENT_COLOR_VAR = {
   Fire: "--fire",
@@ -56,6 +58,8 @@ const appData = {
 const state = {
   mode: "solo", // "solo" | "couple"
   activeSlot: "a", // "a" | "b"
+  isSamplePreview: true,
+  isSharedPreview: false,
   tab: "wheel", // "wheel" | "houses" | "wiring" | "synastry"
   selectedId: "sun",
   pickerGroup: "planets",
@@ -74,7 +78,10 @@ const state = {
   modalSlot: "a",
   draftA: null,
   draftB: null,
-  showMbtiHelper: false
+  modalError: "",
+  showMbtiHelper: false,
+  cityDropdownMatches: [],
+  cityHighlightIdx: 0
 };
 
 function escHtml(str) {
@@ -94,18 +101,21 @@ function cloneObj(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-function defaultBlankInput(label) {
+export function cleanBlankDraft() {
   return {
-    label,
-    dateStr: "1995-06-21",
-    timeStr: "12:00",
-    timeUnknown: true,
+    isSample: false,
+    label: "",
+    dateStr: "",
+    timeStr: "",
+    timeUnknown: false,
     cityLabel: "",
-    lat: 40.7128,
-    lon: -74.006,
-    ianaTz: "America/New_York",
+    cityResolved: false,
+    hasManualCoords: false,
+    lat: null,
+    lon: null,
+    ianaTz: "",
     manualOffsetMinutes: null,
-    houseSystem: "whole-sign",
+    houseSystem: "placidus",
     mbti: "",
     ennCore: null,
     ennWing: "",
@@ -119,11 +129,18 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove("hidden");
   clearTimeout(showToast._timer);
-  showToast._timer = setTimeout(() => el.classList.add("hidden"), 3200);
+  showToast._timer = setTimeout(() => el.classList.add("hidden"), 3400);
+}
+
+function resolveDisplayLabel(rawInput, mode, slot) {
+  const trimmed = String(rawInput?.label || "").trim();
+  if (trimmed) return trimmed;
+  if (mode === "solo") return "Your Chart";
+  return slot === "b" ? "Person 2" : "Person 1";
 }
 
 // Build complete astronomical profile object from user input
-function buildAstronomicalProfile(id, rawInput) {
+function buildAstronomicalProfile(id, rawInput, mode) {
   const Astronomy = window.Astronomy;
   const resolved = resolveBirthUtc({
     dateStr: rawInput.dateStr,
@@ -137,7 +154,7 @@ function buildAstronomicalProfile(id, rawInput) {
   const houseBundle = computeAnglesAndHouses(Astronomy, resolved.utcDate, {
     latDeg: Number(rawInput.lat) || 0,
     lonEastDeg: Number(rawInput.lon) || 0,
-    houseSystem: rawInput.houseSystem || "whole-sign",
+    houseSystem: rawInput.houseSystem || "placidus",
     timeUnknown: Boolean(rawInput.timeUnknown),
     bodies
   });
@@ -155,14 +172,20 @@ function buildAstronomicalProfile(id, rawInput) {
   const birthParts = [`Born ${dateFmt}`];
   if (rawInput.timeUnknown) {
     birthParts.push("Solar Whole-Sign Chart (birth time omitted)");
-  } else {
-    birthParts.push(`at ${rawInput.timeStr || "12:00"} (${resolved.offsetLabel})`);
     if (rawInput.cityLabel) birthParts.push(rawInput.cityLabel);
+  } else {
+    birthParts.push(`at ${formatFriendlyTime(rawInput.timeStr)} (${resolved.offsetLabel})`);
+    if (rawInput.cityLabel) {
+      birthParts.push(rawInput.cityLabel);
+    } else if (Number.isFinite(Number(rawInput.lat)) && Number.isFinite(Number(rawInput.lon))) {
+      birthParts.push(`${Number(rawInput.lat).toFixed(2)}\u00B0, ${Number(rawInput.lon).toFixed(2)}\u00B0`);
+    }
   }
 
   return {
     id,
-    name: (rawInput.label || "").trim() || (id === "a" ? "Person 1" : "Person 2"),
+    isSample: Boolean(rawInput.isSample),
+    name: resolveDisplayLabel(rawInput, mode, id),
     shortBadge: describeTypologyBadge(rawInput.mbti, rawInput.ennCore, rawInput.ennWing, rawInput.instinct),
     birth: birthParts.join(" \u00B7 "),
     timeUnknown: Boolean(rawInput.timeUnknown),
@@ -191,12 +214,20 @@ function formatFriendlyDate(dateStr) {
   return `${months[(m - 1) % 12]} ${d}, ${y}`;
 }
 
+function formatFriendlyTime(timeStr) {
+  if (!timeStr || !/^\d{1,2}:\d{2}$/.test(timeStr.trim())) return timeStr || "";
+  const [hRaw, mRaw] = timeStr.trim().split(":").map(Number);
+  const suffix = hRaw >= 12 ? "PM" : "AM";
+  const h12 = hRaw % 12 || 12;
+  return `${h12}:${String(mRaw).padStart(2, "0")} ${suffix}`;
+}
+
 let activeSynthRunId = 0;
 
-async function recomputeAllAndSynthesize({ save = true } = {}) {
-  state.profileA = buildAstronomicalProfile("a", state.inputA);
+function recomputeChartsSync() {
+  state.profileA = buildAstronomicalProfile("a", state.inputA, state.mode);
   if (state.mode === "couple" && state.inputB) {
-    state.profileB = buildAstronomicalProfile("b", state.inputB);
+    state.profileB = buildAstronomicalProfile("b", state.inputB, "couple");
     state.synastry = computeSynastryPairs(state.profileA, state.profileB);
     applyBaselineSynthesis(state.profileA, state.profileB, state.synastry);
     applyBaselineSynthesis(state.profileB, state.profileA, null);
@@ -208,8 +239,22 @@ async function recomputeAllAndSynthesize({ save = true } = {}) {
     state.synastry = null;
     applyBaselineSynthesis(state.profileA, null, null);
   }
+}
 
-  if (save) persistState();
+async function recomputeAllAndSynthesize({ save = true } = {}) {
+  recomputeChartsSync();
+
+  if (save && !state.isSamplePreview && !state.isSharedPreview) {
+    persistState();
+  }
+
+  // Sample previews render immediately from deterministic baseline without burning Gemini quota
+  if (state.isSamplePreview) {
+    activeSynthRunId++;
+    state.synthStatus = "ready";
+    renderAll();
+    return;
+  }
 
   const runId = ++activeSynthRunId;
   state.synthStatus = "weaving";
@@ -256,19 +301,29 @@ async function recomputeAllAndSynthesize({ save = true } = {}) {
 }
 
 function persistState() {
+  if (state.isSamplePreview || state.isSharedPreview) return;
   try {
+    const cleanInputB = state.inputB && !state.inputB.isSample ? state.inputB : null;
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({
         mode: state.mode,
         theme: state.theme,
         inputA: state.inputA,
-        inputB: state.inputB
+        inputB: cleanInputB
       })
     );
   } catch (_e) {
-    // Ignore private-browsing storage restrictions
+    // Ignore storage quota / private browsing errors
   }
+}
+
+function canonicalInterp(txt) {
+  return interpolateNames(
+    txt,
+    state.profileA?.name || "Person 1",
+    state.profileB?.name || "Person 2"
+  );
 }
 
 function getActiveProfile() {
@@ -354,32 +409,57 @@ function renderHeader() {
   shell.setAttribute("data-theme", state.theme);
 
   const p = getActiveProfile();
-  document.getElementById("headerBadge").textContent = `${p.name} \u00B7 ${p.shortBadge}`;
+  const samplePrefix = state.isSamplePreview ? "Sample Chart \u00B7 " : state.isSharedPreview ? "Shared Chart \u00B7 " : "";
+  document.getElementById("headerBadge").textContent = `${samplePrefix}${p.name} \u00B7 ${p.shortBadge}`;
   document.getElementById("birthSubtitle").textContent = p.birth;
 
   const statusChip = document.getElementById("synthStatusChip");
   if (state.synthStatus === "weaving") {
-    statusChip.textContent = "Weaving Gemini Reading...";
-    statusChip.classList.remove("hidden");
-  } else if (state.synthStatus === "ai_live") {
-    statusChip.textContent = "Gemini Synthesis Active";
+    statusChip.textContent = "Updating Reading...";
     statusChip.classList.remove("hidden");
   } else {
     statusChip.classList.add("hidden");
   }
 
-  // Mode toggle buttons
+  const sampleBanner = document.getElementById("sampleNoticeBanner");
+  if (sampleBanner) {
+    if (state.isSamplePreview) {
+      const sampleWho = state.mode === "couple" && state.profileB
+        ? `${state.profileA.name} & ${state.profileB.name}`
+        : p.name;
+      sampleBanner.innerHTML = `
+        <div>
+          <strong>Viewing historical sample (${escHtml(sampleWho)}).</strong>
+          Enter your own name, birth details, and personality type to generate your Meridian Almanac.
+        </div>
+        <button type="button" data-action="open-modal" class="almanac-pill-active ctrl-btn">Enter Your Chart</button>
+      `;
+      sampleBanner.classList.remove("hidden");
+    } else if (state.isSharedPreview) {
+      sampleBanner.innerHTML = `
+        <div>
+          <strong>Viewing a shared link.</strong>
+          Your saved browser chart stays untouched unless you open Birth &amp; Type and save changes.
+        </div>
+        <button type="button" data-action="open-modal" class="almanac-pill ctrl-btn">Build Your Own</button>
+      `;
+      sampleBanner.classList.remove("hidden");
+    } else {
+      sampleBanner.classList.add("hidden");
+      sampleBanner.innerHTML = "";
+    }
+  }
+
   document.getElementById("modeSoloBtn").className = `seg-btn ${state.mode === "solo" ? "active" : ""}`;
   document.getElementById("modeCoupleBtn").className = `seg-btn ${state.mode === "couple" ? "active" : ""}`;
 
-  // Person switcher (only visible in Couple Mode)
   const switcherWrap = document.getElementById("personSwitcherWrap");
   if (state.mode === "couple" && state.profileB) {
     switcherWrap.classList.remove("hidden");
     const pA = state.profileA;
     const pB = state.profileB;
-    const subA = pA.timeUnknown ? pA.items.sun.signName : `${pA.items.asc.signName} / ${pA.items.sun.signName}`;
-    const subB = pB.timeUnknown ? pB.items.sun.signName : `${pB.items.asc.signName} / ${pB.items.sun.signName}`;
+    const subA = pA.timeUnknown ? pA.items.sun.signName : `${pA.items.sun.signName} / ${pA.items.asc.signName} Rising`;
+    const subB = pB.timeUnknown ? pB.items.sun.signName : `${pB.items.sun.signName} / ${pB.items.asc.signName} Rising`;
     switcherWrap.innerHTML = `
       <button type="button" data-action="switch-slot" data-slot="a" class="seg-btn ${state.activeSlot === "a" ? "active" : ""}">
         ${escHtml(pA.name)} <span style="opacity:0.8;font-weight:400;">\u00B7 ${escHtml(subA)}</span>
@@ -393,11 +473,9 @@ function renderHeader() {
     switcherWrap.innerHTML = "";
   }
 
-  // Theme button
   document.getElementById("themeIcon").textContent = state.theme === "night" ? "\u2600" : "\u263E";
   document.getElementById("themeLabel").textContent = state.theme === "night" ? "Parchment" : "Night Sky";
 
-  // Portrait Strip
   const risingLabel = p.timeUnknown
     ? `Solar Sign: ${p.items.sun.signName}`
     : `Rising: ${p.items.asc.signLabel.split("(")[0].trim()}`;
@@ -415,7 +493,6 @@ function renderHeader() {
     </div>
   `;
 
-  // Navigation Tabs (3 in Solo Mode, 4 in Couple Mode)
   const tabs = [
     { id: "wheel", label: "Interactive Chart" },
     { id: "houses", label: "All 12 Houses" },
@@ -424,7 +501,7 @@ function renderHeader() {
   if (state.mode === "couple" && state.profileB) {
     tabs.push({
       id: "synastry",
-      label: `${ state.profileA.name } & ${ state.profileB.name } Together`
+      label: `${state.profileA.name} & ${state.profileB.name} Together`
     });
   }
 
@@ -661,8 +738,7 @@ function renderNatalWheelSVG(profile) {
 function renderInspector(profile, selected) {
   const other = getOtherProfile();
   const selfName = profile.name;
-  const partnerName = other ? other.name : "";
-  const interp = txt => escHtml(interpolateNames(txt, selfName, partnerName));
+  const interp = txt => escHtml(canonicalInterp(txt));
 
   const itemAspects = selected.kind === "planet"
     ? profile.aspects.filter(a => a.a === selected.id || a.b === selected.id)
@@ -732,7 +808,7 @@ function renderInspector(profile, selected) {
                   <span style="font-size:0.8rem;font-weight:600;">${escHtml(asp.type)}: ${targetObj.glyph} ${escHtml(targetObj.name)}</span>
                   <span style="font-size:0.78rem;font-weight:600;color:var(${meta.colorVar});">${escHtml(meta.friendlyTag)} (${escHtml(asp.orbText)})</span>
                 </div>
-                <div style="font-size:0.76rem;color:var(--ink-muted);margin-top:4px;">${escHtml(targetObj.signLabel)} \u00B7 ${targetObj.house}th House</div>
+                <div style="font-size:0.76rem;color:var(--ink-muted);margin-top:4px;">${escHtml(targetObj.signLabel)} \u00B7 ${escHtml(ordinalHouse(targetObj.house))}</div>
               </button>
             `;
           }).join("")}
@@ -740,7 +816,6 @@ function renderInspector(profile, selected) {
       </div>`
     : "";
 
-  // Partner Mirror block ONLY renders in Couple Mode!
   let partnerMirrorHtml = "";
   if (state.mode === "couple" && other && selected.partnerMirror) {
     const otherSlot = state.activeSlot === "a" ? "b" : "a";
@@ -855,12 +930,13 @@ function renderWheelTab(profile) {
       <div class="picker-grid-3">
         ${profile.houses.map(h => {
           const active = selected.id === h.id;
+          const occLabel = h.occupants.length === 0 ? "Open" : h.occupants.length === 1 ? "1 planet" : `${h.occupants.length} planets`;
           return `
             <button type="button" data-action="select-item" data-id="${h.id}"
               class="btn-rect ${active ? "almanac-pill-active" : "almanac-pill"}"
               style="min-height:42px;padding:6px 9px;text-align:left;font-size:0.76rem;">
               <div style="font-weight:700;">${h.num}H \u00B7 ${escHtml(h.shortLabel)}</div>
-              <div style="font-size:0.68rem;opacity:0.82;">${h.occupants.length ? `${h.occupants.length} body${h.occupants.length > 1 ? "s" : ""}` : "Open"}</div>
+              <div style="font-size:0.68rem;opacity:0.82;">${occLabel}</div>
             </button>
           `;
         }).join("")}
@@ -945,7 +1021,7 @@ function renderWheelTab(profile) {
               Selected: ${escHtml((selected.glyph ? selected.glyph + " " : "") + selected.name)}
             </div>
             <div style="font-size:0.74rem;color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              ${escHtml(interpolateNames(selected.summary || selected.arena, profile.name, getOtherProfile()?.name || ""))}
+              ${escHtml(canonicalInterp(selected.summary || selected.arena))}
             </div>
           </div>
           <button type="button" data-action="scroll-reading" class="almanac-pill-active ctrl-btn">Read &darr;</button>
@@ -982,8 +1058,7 @@ function renderWheelTab(profile) {
 }
 
 function renderHousesTab(profile) {
-  const other = getOtherProfile();
-  const interp = txt => escHtml(interpolateNames(txt, profile.name, other?.name || ""));
+  const interp = txt => escHtml(canonicalInterp(txt));
   const occupiedCount = profile.houses.filter(h => h.occupants.length > 0).length;
 
   return `
@@ -1037,8 +1112,7 @@ function renderHousesTab(profile) {
 }
 
 function renderWiringTab(profile) {
-  const other = getOtherProfile();
-  const interp = txt => escHtml(interpolateNames(txt, profile.name, other?.name || ""));
+  const interp = txt => escHtml(canonicalInterp(txt));
   const cards = profile.wiringCards || [];
 
   return `
@@ -1049,7 +1123,7 @@ function renderWiringTab(profile) {
             <h2 class="editorial-serif" style="margin:0;font-size:1.5rem;">${escHtml(profile.name)}: How Personality &amp; Chart Align</h2>
             <p class="subtitle-muted">How cognitive preferences, Enneagram core drive, and signature chart geometry reinforce one another.</p>
           </div>
-          <button type="button" data-action="open-modal" class="almanac-pill ctrl-btn">Edit Type or Birth Info</button>
+          <button type="button" data-action="open-modal" class="almanac-pill ctrl-btn">Edit Birth &amp; Type</button>
         </div>
       </div>
 
@@ -1177,10 +1251,10 @@ function renderSynastryTab() {
   const pB = state.profileB;
   const links = state.synastry?.synastryLinks || [];
   if (!pB || !links.length) {
-    return `<div class="almanac-card pad-card">Add a second chart in Settings to compare two charts together.</div>`;
+    return `<div class="almanac-card pad-card">Add a second chart in Birth &amp; Type to compare two charts together.</div>`;
   }
   const activeSyn = links.find(s => s.id === state.synastryId) || links[0];
-  const interp = txt => escHtml(interpolateNames(txt, pA.name, pB.name));
+  const interp = txt => escHtml(canonicalInterp(txt));
 
   return `
     <div class="wheel-layout">
@@ -1251,7 +1325,6 @@ function renderSynastryTab() {
   `;
 }
 
-// Hover Tooltips on SVG Wheel
 function attachWheelTooltips() {
   const stage = document.getElementById("wheelStage");
   const tip = document.getElementById("wheelTooltip");
@@ -1295,13 +1368,25 @@ function attachWheelTooltips() {
   });
 }
 
-// Progressive 4-Control Setup Modal
+// ============================================================================
+// Setup Modal: Clean Blank User Drafts + Zero Focus-Losing DOM Wipes
+// ============================================================================
+
 function openSetupModal({ forceMode = null, forceSlot = null } = {}) {
   state.modalOpen = true;
+  state.modalError = "";
   state.modalMode = forceMode || state.mode;
   state.modalSlot = forceSlot || (state.modalMode === "couple" ? state.activeSlot : "a");
-  state.draftA = cloneObj(state.inputA || defaultBlankInput("Your Chart"));
-  state.draftB = cloneObj(state.inputB || defaultBlankInput("Person 2"));
+
+  // CRITICAL FIX: Never copy Carl Sagan / Le Guin sample presets into a user's blank setup form!
+  if (state.isSamplePreview) {
+    state.draftA = cleanBlankDraft();
+    state.draftB = cleanBlankDraft();
+  } else {
+    state.draftA = state.inputA && !state.inputA.isSample ? cloneObj(state.inputA) : cleanBlankDraft();
+    state.draftB = state.inputB && !state.inputB.isSample ? cloneObj(state.inputB) : cleanBlankDraft();
+  }
+
   renderSetupModal();
 }
 
@@ -1309,8 +1394,215 @@ function getActiveDraft() {
   return state.modalMode === "couple" && state.modalSlot === "b" ? state.draftB : state.draftA;
 }
 
+function applyPickedCityToDraft(d, picked, { resetManualOffset = true } = {}) {
+  if (!d || !picked) return;
+  d.cityLabel = picked.full;
+  d.lat = picked.lat;
+  d.lon = picked.lon;
+  d.ianaTz = picked.tz;
+  d.cityResolved = true;
+  d.hasManualCoords = false;
+  if (resetManualOffset) {
+    d.manualOffsetMinutes = null;
+  }
+}
+
+function tryAutoResolveDraftCity(d, { updateDom = true } = {}) {
+  if (!d || d.timeUnknown || d.cityResolved || d.hasManualCoords) return;
+  const q = String(d.cityLabel || "").trim();
+  if (q.length < 2) return;
+  const match = matchBestCity(q, appData.cities);
+  if (match) {
+    applyPickedCityToDraft(d, match, { resetManualOffset: d.manualOffsetMinutes === null });
+    if (updateDom && d === getActiveDraft()) {
+      const cityInp = document.getElementById("inpCity");
+      const latInp = document.getElementById("inpLat");
+      const lonInp = document.getElementById("inpLon");
+      const utcSel = document.getElementById("inpManualUtc");
+      if (cityInp) cityInp.value = match.full;
+      if (latInp) latInp.value = String(match.lat);
+      if (lonInp) lonInp.value = String(match.lon);
+      if (utcSel && d.manualOffsetMinutes === null) utcSel.value = "";
+    }
+  }
+}
+
+function validateDraft(d, slotName) {
+  const prefix = state.modalMode === "couple" ? `${slotName}: ` : "";
+  if (!d.dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)) {
+    return `${prefix}Please enter a valid Birth Date (YYYY-MM-DD).`;
+  }
+  const year = Number(d.dateStr.slice(0, 4));
+  if (year < 1920 || year > 2035) {
+    return `${prefix}Birth year must be between 1920 and 2035.`;
+  }
+  if (!d.timeUnknown) {
+    if (!d.timeStr || !/^\d{1,2}:\d{2}$/.test(d.timeStr.trim())) {
+      return `${prefix}Please enter your Birth Time, or check "Exact time unknown".`;
+    }
+    const hasValidCoords = (d.cityResolved || d.hasManualCoords) &&
+      d.lat !== null && d.lon !== null &&
+      Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lon));
+    if (!hasValidCoords) {
+      return `${prefix}Please choose a Birth City (for your Rising sign and timezone), or check "Exact time unknown".`;
+    }
+    if (d.hasManualCoords && !d.cityResolved && !d.ianaTz && d.manualOffsetMinutes === null) {
+      return `${prefix}Please choose a Timezone UTC override when using custom coordinates without a matched city.`;
+    }
+  }
+  return "";
+}
+
+function computeLivePreviewSummary(d) {
+  if (!d || !d.dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)) {
+    return "Enter your name, birth date, time, and city above to preview your Sun, Moon, and Rising signs.";
+  }
+  const year = Number(d.dateStr.slice(0, 4));
+  if (year < 1920 || year > 2035) {
+    return "Enter a birth year between 1920 and 2035.";
+  }
+  const dispName = resolveDisplayLabel(d, state.modalMode, state.modalSlot);
+  if (d.timeUnknown) {
+    const resolved = resolveBirthUtc({
+      dateStr: d.dateStr,
+      timeStr: "12:00",
+      timeUnknown: true,
+      ianaTz: d.ianaTz,
+      manualOffsetMinutes: d.manualOffsetMinutes
+    });
+    const bodies = computeBodies(window.Astronomy, resolved.utcDate, appData.chironTable);
+    return `Live Check: ${dispName} \u00B7 \u2609 ${bodies.sun.signLabel} Sun \u00B7 \u263D ${bodies.moon.signLabel} Moon (\u00B16\u00B0) \u00B7 Solar Whole-Sign Mode`;
+  }
+  if (!d.timeStr || !/^\d{1,2}:\d{2}$/.test(d.timeStr.trim())) {
+    return "Enter your Birth Time (or check 'Exact time unknown') to calculate your Rising sign.";
+  }
+  const hasCoords = (d.cityResolved || d.hasManualCoords) && d.lat !== null && d.lon !== null;
+  if (!hasCoords) {
+    return "Type and select your Birth City to calculate your exact Rising sign and timezone.";
+  }
+  const resolved = resolveBirthUtc({
+    dateStr: d.dateStr,
+    timeStr: d.timeStr,
+    timeUnknown: false,
+    ianaTz: d.ianaTz || "UTC",
+    manualOffsetMinutes: d.manualOffsetMinutes
+  });
+  const bodies = computeBodies(window.Astronomy, resolved.utcDate, appData.chironTable);
+  const houses = computeAnglesAndHouses(window.Astronomy, resolved.utcDate, {
+    latDeg: Number(d.lat),
+    lonEastDeg: Number(d.lon),
+    houseSystem: d.houseSystem || "placidus",
+    timeUnknown: false,
+    bodies
+  });
+  return `Live Check: ${dispName} \u00B7 \u2609 ${bodies.sun.signLabel} Sun \u00B7 \u263D ${bodies.moon.signLabel} Moon \u00B7 \u2197 ${houses.ascItem.signLabel} Rising (${formatFriendlyTime(d.timeStr)}, ${resolved.offsetLabel})`;
+}
+
+// Surgical in-place DOM updates inside the modal (NEVER wipes focus or partial date/time typing!)
+function refreshModalDynamicState() {
+  const d = getActiveDraft();
+  if (!d) return;
+
+  const timeEl = document.getElementById("inpTime");
+  const timeHint = document.getElementById("timeHintText");
+  const cityBlock = document.getElementById("cityFieldBlock");
+  if (timeEl) {
+    timeEl.disabled = Boolean(d.timeUnknown);
+    timeEl.style.opacity = d.timeUnknown ? "0.45" : "1";
+  }
+  if (timeHint) {
+    timeHint.textContent = d.timeUnknown
+      ? "Uses Solar Whole-Sign mode without guessing a Rising sign."
+      : "Local birth-certificate time (double-check AM vs. PM).";
+  }
+  if (cityBlock) {
+    cityBlock.classList.toggle("hidden", Boolean(d.timeUnknown));
+  }
+
+  // Slot tab button titles in Couple Mode
+  const tabA = document.getElementById("modalSlotBtnA");
+  const tabB = document.getElementById("modalSlotBtnB");
+  if (tabA) tabA.textContent = `1. ${state.draftA.label.trim() || "Person 1"}`;
+  if (tabB) tabB.textContent = `2. ${state.draftB.label.trim() || "Person 2"}`;
+
+  // City status & UTC offset badge
+  const cityStatus = document.getElementById("cityStatusLine");
+  if (cityStatus) {
+    if (d.cityResolved && d.cityLabel) {
+      cityStatus.className = "city-status-ok";
+      cityStatus.textContent = `\u2713 Matched: ${d.cityLabel} (${Number(d.lat).toFixed(2)}\u00B0, ${Number(d.lon).toFixed(2)}\u00B0 \u00B7 ${d.ianaTz})`;
+    } else if (d.hasManualCoords && d.lat !== null && d.lon !== null) {
+      cityStatus.className = "city-status-ok";
+      cityStatus.textContent = `\u2713 Custom coordinates: ${Number(d.lat).toFixed(2)}\u00B0, ${Number(d.lon).toFixed(2)}\u00B0`;
+    } else if (String(d.cityLabel || "").trim().length >= 2 && searchCities(d.cityLabel, appData.cities, 1).length === 0) {
+      cityStatus.className = "city-status-pending";
+      cityStatus.textContent = "Town not in quick index: pick the nearest major city in your birth timezone, or enter Latitude, Longitude & Timezone override in Advanced Options.";
+    } else {
+      cityStatus.className = "city-status-pending";
+      cityStatus.textContent = "Start typing a city and pick from the list (or include state/country, e.g. Chicago, IL).";
+    }
+  }
+
+  const resolvedUtc = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)
+    ? resolveBirthUtc({
+        dateStr: d.dateStr,
+        timeStr: d.timeStr || "12:00",
+        timeUnknown: d.timeUnknown,
+        ianaTz: d.ianaTz || "UTC",
+        manualOffsetMinutes: d.manualOffsetMinutes
+      })
+    : { offsetLabel: d.ianaTz ? `Auto (${d.ianaTz})` : "Select city first", isPre1970: false, isAmbiguousFold: false };
+
+  const utcBadge = document.getElementById("utcResolvedBadge");
+  if (utcBadge) {
+    utcBadge.textContent = `Timezone: ${resolvedUtc.offsetLabel}${d.ianaTz && d.manualOffsetMinutes === null ? ` (${d.ianaTz})` : ""}`;
+  }
+  const utcAutoOpt = document.getElementById("utcAutoOpt");
+  if (utcAutoOpt) {
+    utcAutoOpt.textContent = `Auto DST (${d.ianaTz || "UTC"})`;
+  }
+  const utcWarn = document.getElementById("utcWarningNote");
+  if (utcWarn) {
+    const showWarn = Boolean((resolvedUtc.isPre1970 || resolvedUtc.isAmbiguousFold) && !d.timeUnknown && d.dateStr);
+    utcWarn.classList.toggle("hidden", !showWarn);
+  }
+
+  // Wing dropdown options (only update when core type changed)
+  const wingEl = document.getElementById("inpWing");
+  if (wingEl) {
+    const coreKey = String(d.ennCore || "");
+    if (wingEl.getAttribute("data-for-core") !== coreKey) {
+      wingEl.setAttribute("data-for-core", coreKey);
+      const wings = d.ennCore && ENNEAGRAM_CORES[d.ennCore] ? ENNEAGRAM_CORES[d.ennCore].wings : [];
+      wingEl.disabled = wings.length === 0;
+      wingEl.innerHTML = [
+        `<option value="">Balanced / Unspecified Wing</option>`,
+        ...wings.map(w => `<option value="${w}" ${d.ennWing === w ? "selected" : ""}>${w} \u00B7 ${escHtml(WING_HINTS[w])}</option>`)
+      ].join("");
+    }
+  }
+
+  // Error banner
+  const errEl = document.getElementById("modalErrorBanner");
+  if (errEl) {
+    if (state.modalError) {
+      errEl.textContent = state.modalError;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
+    }
+  }
+
+  // Live preview strip
+  const previewEl = document.getElementById("liveModalPreview");
+  if (previewEl) {
+    previewEl.textContent = computeLivePreviewSummary(d);
+  }
+}
+
 function renderSetupModal() {
   const wrap = document.getElementById("setupModalWrap");
+  document.body.style.overflow = state.modalOpen ? "hidden" : "";
   if (!state.modalOpen) {
     wrap.classList.add("hidden");
     wrap.innerHTML = "";
@@ -1319,14 +1611,6 @@ function renderSetupModal() {
   wrap.classList.remove("hidden");
 
   const d = getActiveDraft();
-  const resolvedUtc = resolveBirthUtc({
-    dateStr: d.dateStr,
-    timeStr: d.timeStr,
-    timeUnknown: d.timeUnknown,
-    ianaTz: d.ianaTz,
-    manualOffsetMinutes: d.manualOffsetMinutes
-  });
-
   const offsetOptions = [];
   for (let mins = -720; mins <= 840; mins += 30) {
     offsetOptions.push({ mins, label: formatUtcOffset(mins) });
@@ -1336,17 +1620,20 @@ function renderSetupModal() {
     ? ENNEAGRAM_CORES[d.ennCore].wings
     : [];
 
-  const utcNotice = (resolvedUtc.isPre1970 || resolvedUtc.isAmbiguousFold) && !d.timeUnknown
-    ? `<span style="font-size:0.72rem;color:var(--fire);">Check historical DST offset for accuracy</span>`
-    : "";
+  const nameFieldTitle = state.modalMode === "couple"
+    ? (state.modalSlot === "b" ? "1. Person 2 Name" : "1. Person 1 Name")
+    : "1. Your Name (or Nickname)";
+  const namePlaceholder = state.modalMode === "couple"
+    ? (state.modalSlot === "b" ? "Enter second person's name..." : "Enter first person's name...")
+    : "Enter your name (kept local on your device)...";
 
   const slotTabsHtml = state.modalMode === "couple"
     ? `<div class="segmented-pill" style="margin-top:10px;">
-        <button type="button" data-modal-action="slot" data-slot="a" class="seg-btn ${state.modalSlot === "a" ? "active" : ""}">
-          1. ${escHtml(state.draftA.label || "Person 1")}
+        <button id="modalSlotBtnA" type="button" data-modal-action="slot" data-slot="a" class="seg-btn ${state.modalSlot === "a" ? "active" : ""}">
+          1. ${escHtml(state.draftA.label.trim() || "Person 1")}
         </button>
-        <button type="button" data-modal-action="slot" data-slot="b" class="seg-btn ${state.modalSlot === "b" ? "active" : ""}">
-          2. ${escHtml(state.draftB.label || "Person 2")}
+        <button id="modalSlotBtnB" type="button" data-modal-action="slot" data-slot="b" class="seg-btn ${state.modalSlot === "b" ? "active" : ""}">
+          2. ${escHtml(state.draftB.label.trim() || "Person 2")}
         </button>
       </div>`
     : "";
@@ -1369,8 +1656,8 @@ function renderSetupModal() {
       <div class="modal-panel stack-lg" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
         <div class="divider-bottom flex-between">
           <div>
-            <h2 id="modalHeading" class="editorial-serif" style="margin:0;font-size:1.5rem;">Meridian Chart &amp; Type Settings</h2>
-            <p class="subtitle-muted">Switch between a personal chart or a two-person synastry almanac.</p>
+            <h2 id="modalHeading" class="editorial-serif" style="margin:0;font-size:1.5rem;">Build Your Meridian Almanac</h2>
+            <p class="subtitle-muted">Enter your birth details and personality type, or preview the historical sample charts.</p>
           </div>
           <button type="button" data-modal-action="close" class="almanac-pill ctrl-btn">Close \u2715</button>
         </div>
@@ -1386,50 +1673,57 @@ function renderSetupModal() {
           </div>
           <div class="flex-wrap-gap">
             <button type="button" data-modal-action="load-sample" class="almanac-pill ctrl-btn">
-              Load Sample ${state.modalMode === "couple" ? "Couple (Sagan & Le Guin)" : "Chart (Carl Sagan)"}
+              Preview Sample ${state.modalMode === "couple" ? "Couple" : "Chart"}
             </button>
           </div>
         </div>
 
-        <!-- 4 Fast Starter Controls -->
+        <!-- Starter Controls (Top-Level Name + Birth Date/Time/City + Optional Typology) -->
         <div class="form-grid-2">
+          <div style="grid-column: 1 / -1;">
+            <label class="field-label" for="inpLabel">${escHtml(nameFieldTitle)}</label>
+            <input id="inpLabel" type="text" maxlength="32" autocomplete="given-name"
+              placeholder="${escAttr(namePlaceholder)}" value="${escAttr(d.label)}" class="input-box" />
+          </div>
+
           <div>
-            <label class="field-label" for="inpDate">1. Birth Date</label>
+            <label class="field-label" for="inpDate">2. Birth Date</label>
             <input id="inpDate" type="date" min="1920-01-01" max="2035-12-31" value="${escAttr(d.dateStr)}" class="input-box" />
           </div>
 
           <div>
             <div class="flex-between" style="margin-bottom:5px;">
-              <label class="field-label" for="inpTime" style="margin:0;">2. Birth Time</label>
+              <label class="field-label" for="inpTime" style="margin:0;">3. Birth Time</label>
               <label style="font-size:0.75rem;color:var(--accent);cursor:pointer;display:flex;align-items:center;gap:5px;">
                 <input id="inpTimeUnknown" type="checkbox" ${d.timeUnknown ? "checked" : ""} />
                 <span>Exact time unknown</span>
               </label>
             </div>
-            <input id="inpTime" type="time" value="${escAttr(d.timeStr || "12:00")}" ${d.timeUnknown ? "disabled" : ""} class="input-box" style="${d.timeUnknown ? "opacity:0.45;" : ""}" />
-            <div class="field-hint">${d.timeUnknown ? "Uses Solar Whole-Sign mode without guessing a Rising sign." : "Local hospital/birth-certificate time."}</div>
+            <input id="inpTime" type="time" value="${escAttr(d.timeStr)}" ${d.timeUnknown ? "disabled" : ""} class="input-box" style="${d.timeUnknown ? "opacity:0.45;" : ""}" />
+            <div id="timeHintText" class="field-hint"></div>
           </div>
 
-          <div class="${d.timeUnknown ? "hidden" : ""}" style="grid-column: 1 / -1;">
-            <label class="field-label" for="inpCity">3. Birth City (for Rising Sign, Houses &amp; Timezone)</label>
+          <div id="cityFieldBlock" class="${d.timeUnknown ? "hidden" : ""}" style="grid-column: 1 / -1;">
+            <label class="field-label" for="inpCity">4. Birth City (for Rising Sign, Houses &amp; Timezone)</label>
             <div class="city-dropdown">
-              <input id="inpCity" type="text" autocomplete="off" placeholder="Search 4,500+ cities (e.g. Chicago, London, Tokyo)..."
+              <input id="inpCity" type="text" autocomplete="off" placeholder="Type city &amp; state/country (e.g. Chicago, IL or London, GB)..."
                 value="${escAttr(d.cityLabel)}" class="input-box" />
               <div id="cityResultsBox" class="city-results hidden"></div>
             </div>
+            <div id="cityStatusLine" class="city-status-pending"></div>
             <div class="utc-pill-row">
-              <span class="utc-badge">Resolved: ${escHtml(resolvedUtc.offsetLabel)}${d.ianaTz ? ` (${escHtml(d.ianaTz)})` : ""}</span>
+              <span id="utcResolvedBadge" class="utc-badge"></span>
               <select id="inpManualUtc" class="select-box" style="width:auto;min-height:30px;padding:3px 8px;font-size:0.75rem;">
-                <option value="" ${d.manualOffsetMinutes === null ? "selected" : ""}>Auto DST (${escHtml(d.ianaTz || "UTC")})</option>
+                <option id="utcAutoOpt" value="" ${d.manualOffsetMinutes === null ? "selected" : ""}>Auto DST (${escHtml(d.ianaTz || "UTC")})</option>
                 ${offsetOptions.map(o => `<option value="${o.mins}" ${d.manualOffsetMinutes === o.mins ? "selected" : ""}>Override: ${o.label}</option>`).join("")}
               </select>
-              ${utcNotice}
+              <span id="utcWarningNote" class="hidden" style="font-size:0.72rem;color:var(--fire);">Verify historical DST offset</span>
             </div>
           </div>
 
           <div>
             <div class="flex-between" style="margin-bottom:5px;">
-              <label class="field-label" for="inpMbti" style="margin:0;">4a. Myers-Briggs (Optional)</label>
+              <label class="field-label" for="inpMbti" style="margin:0;">5a. Myers-Briggs (Optional)</label>
               <button type="button" data-modal-action="toggle-mbti-helper"
                 style="background:none;border:none;color:var(--air);font-size:0.73rem;font-weight:600;cursor:pointer;">
                 ${state.showMbtiHelper ? "Hide helper" : "Not sure?"}
@@ -1443,7 +1737,7 @@ function renderSetupModal() {
           </div>
 
           <div>
-            <label class="field-label" for="inpEnnCore">4b. Enneagram Type (Optional)</label>
+            <label class="field-label" for="inpEnnCore">5b. Enneagram Type (Optional)</label>
             <select id="inpEnnCore" class="select-box">
               <option value="">Skip Enneagram</option>
               ${Object.values(ENNEAGRAM_CORES).map(e => `<option value="${e.num}" ${Number(d.ennCore) === e.num ? "selected" : ""}>${escHtml(e.name)}</option>`).join("")}
@@ -1454,25 +1748,12 @@ function renderSetupModal() {
         <!-- Collapsed Advanced Options -->
         <details class="almanac-soft pad-card">
           <summary style="cursor:pointer;font-size:0.83rem;font-weight:700;color:var(--accent);">
-            Advanced Options (Display Name, Wing, Instincts, House System &amp; Coordinates)
+            Advanced Options (Wing, Instinctual Stack, House System &amp; Custom Coordinates)
           </summary>
           <div class="form-grid-2" style="margin-top:14px;">
             <div>
-              <label class="field-label" for="inpLabel">Display Name (Kept Local in Browser)</label>
-              <input id="inpLabel" type="text" maxlength="32" placeholder="e.g. Alex" value="${escAttr(d.label)}" class="input-box" />
-            </div>
-
-            <div>
-              <label class="field-label" for="inpHouseSys">House System</label>
-              <select id="inpHouseSys" class="select-box">
-                <option value="whole-sign" ${d.houseSystem !== "placidus" ? "selected" : ""}>Whole-Sign (Clean 30\u00B0 Houses)</option>
-                <option value="placidus" ${d.houseSystem === "placidus" ? "selected" : ""}>Placidus (Quadrant Arcs)</option>
-              </select>
-            </div>
-
-            <div>
               <label class="field-label" for="inpWing">Enneagram Wing</label>
-              <select id="inpWing" class="select-box" ${wingChoices.length ? "" : "disabled"}>
+              <select id="inpWing" data-for-core="${escAttr(d.ennCore || "")}" class="select-box" ${wingChoices.length ? "" : "disabled"}>
                 <option value="">Balanced / Unspecified Wing</option>
                 ${wingChoices.map(w => `<option value="${w}" ${d.ennWing === w ? "selected" : ""}>${w} \u00B7 ${escHtml(WING_HINTS[w])}</option>`).join("")}
               </select>
@@ -1487,31 +1768,46 @@ function renderSetupModal() {
             </div>
 
             <div>
-              <label class="field-label" for="inpLat">Latitude (\u00B0N positive)</label>
-              <input id="inpLat" type="number" step="0.0001" min="-89" max="89" value="${escAttr(d.lat)}" class="input-box" />
+              <label class="field-label" for="inpHouseSys">House System</label>
+              <select id="inpHouseSys" class="select-box">
+                <option value="placidus" ${d.houseSystem !== "whole-sign" ? "selected" : ""}>Placidus (Standard Western Cusps)</option>
+                <option value="whole-sign" ${d.houseSystem === "whole-sign" ? "selected" : ""}>Whole-Sign (Clean 30\u00B0 Houses)</option>
+              </select>
             </div>
 
-            <div>
-              <label class="field-label" for="inpLon">Longitude (\u00B0E positive)</label>
-              <input id="inpLon" type="number" step="0.0001" min="-180" max="180" value="${escAttr(d.lon)}" class="input-box" />
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <div>
+                <label class="field-label" for="inpLat">Latitude (\u00B0N)</label>
+                <input id="inpLat" type="number" step="0.0001" min="-89" max="89" placeholder="41.8781"
+                  value="${d.lat !== null && d.lat !== undefined ? escAttr(d.lat) : ""}" class="input-box" />
+              </div>
+              <div>
+                <label class="field-label" for="inpLon">Longitude (\u00B0E)</label>
+                <input id="inpLon" type="number" step="0.0001" min="-180" max="180" placeholder="-87.6298"
+                  value="${d.lon !== null && d.lon !== undefined ? escAttr(d.lon) : ""}" class="input-box" />
+              </div>
             </div>
           </div>
         </details>
 
+        <!-- Live Sun / Moon / Rising Preview + Validation Alert -->
+        <div id="liveModalPreview" class="preview-banner"></div>
+        <div id="modalErrorBanner" class="error-banner hidden" role="alert"></div>
+
         <div class="divider-top stack-md">
           <div style="font-size:0.75rem;line-height:1.45;color:var(--ink-muted);">
-            <strong style="color:var(--ink);">Privacy note:</strong> Display names stay on your device. Chart degrees and personality types are sent to Gemini (<code style="font-size:0.72rem;">store: false</code>) to write your reading; birth timing and coordinates are mathematically inferable from chart degrees.
+            <strong style="color:var(--ink);">Privacy &amp; sharing:</strong> Names stay in your browser unless you click <em>Share Link</em> (which packs your form inputs into the copied URL). Anonymized chart degrees and optional personality types are sent to the Meridian synthesis service (cached up to 90 days) to write readings; birth timing and location are mathematically inferable from chart degrees.
           </div>
           <div class="flex-between">
             <button type="button" data-modal-action="clear-storage" class="almanac-pill ctrl-btn" style="color:var(--fire);">
-              Clear Saved Browser Data
+              Reset / Clear Saved Data
             </button>
             <div class="flex-wrap-gap">
               ${state.modalMode === "couple" && state.modalSlot === "a"
                 ? `<button type="button" data-modal-action="slot" data-slot="b" class="almanac-pill ctrl-btn">Next: Person 2 &rarr;</button>`
                 : ""}
               <button type="button" data-modal-action="save-generate" class="almanac-pill-active ctrl-btn" style="padding:8px 20px;font-size:0.88rem;">
-                Generate ${state.modalMode === "couple" ? "Couple Almanac" : "Personal Almanac"}
+                Generate ${state.modalMode === "couple" ? "Couple Almanac" : "My Almanac"}
               </button>
             </div>
           </div>
@@ -1521,11 +1817,13 @@ function renderSetupModal() {
   `;
 
   wireModalInputs();
+  refreshModalDynamicState();
 }
 
 function syncDraftFromDom() {
   const d = getActiveDraft();
   if (!d) return;
+  const lblEl = document.getElementById("inpLabel");
   const dateEl = document.getElementById("inpDate");
   const timeEl = document.getElementById("inpTime");
   const unkEl = document.getElementById("inpTimeUnknown");
@@ -1534,106 +1832,188 @@ function syncDraftFromDom() {
   const wingEl = document.getElementById("inpWing");
   const instEl = document.getElementById("inpInstinct");
   const hsEl = document.getElementById("inpHouseSys");
-  const lblEl = document.getElementById("inpLabel");
   const latEl = document.getElementById("inpLat");
   const lonEl = document.getElementById("inpLon");
   const utcEl = document.getElementById("inpManualUtc");
 
-  if (dateEl && dateEl.value) d.dateStr = dateEl.value;
+  if (lblEl) d.label = lblEl.value;
+  if (dateEl) d.dateStr = dateEl.value;
   if (timeEl) d.timeStr = timeEl.value;
   if (unkEl) d.timeUnknown = unkEl.checked;
   if (mbtiEl) d.mbti = mbtiEl.value;
+  let coreChanged = false;
   if (ennEl) {
     const newCore = ennEl.value ? Number(ennEl.value) : null;
     if (newCore !== d.ennCore) {
+      coreChanged = true;
       d.ennCore = newCore;
       if (d.ennWing && (!newCore || !ENNEAGRAM_CORES[newCore].wings.includes(d.ennWing))) {
         d.ennWing = "";
       }
     }
   }
-  if (wingEl && !wingEl.disabled) d.ennWing = wingEl.value;
+  if (wingEl && !wingEl.disabled && !coreChanged) d.ennWing = wingEl.value;
   if (instEl) d.instinct = instEl.value;
   if (hsEl) d.houseSystem = hsEl.value;
-  if (lblEl) d.label = lblEl.value;
-  if (latEl && latEl.value !== "") d.lat = Number(latEl.value);
-  if (lonEl && lonEl.value !== "") d.lon = Number(lonEl.value);
+
+  if (latEl && lonEl) {
+    if (latEl.value !== "" && lonEl.value !== "") {
+      d.lat = Number(latEl.value);
+      d.lon = Number(lonEl.value);
+    } else if (!d.cityResolved) {
+      d.lat = null;
+      d.lon = null;
+    }
+  }
   if (utcEl) {
     d.manualOffsetMinutes = utcEl.value === "" ? null : Number(utcEl.value);
   }
+  d.isSample = false;
+}
+
+let pointerInCityMenu = false;
+
+function renderCityDropdown(resultsBox, matches) {
+  state.cityDropdownMatches = matches;
+  if (!matches.length) {
+    resultsBox.classList.add("hidden");
+    resultsBox.innerHTML = "";
+    return;
+  }
+  state.cityHighlightIdx = Math.max(0, Math.min(state.cityHighlightIdx, matches.length - 1));
+  resultsBox.innerHTML = matches
+    .map(
+      (m, idx) => `
+      <button type="button" class="city-option ${idx === state.cityHighlightIdx ? "highlighted" : ""}" data-city-idx="${idx}">
+        <div style="font-weight:600;">${escHtml(m.full)}</div>
+        <div style="font-size:0.72rem;color:var(--ink-muted);">${escHtml(m.tz)} \u00B7 ${m.lat.toFixed(2)}\u00B0, ${m.lon.toFixed(2)}\u00B0</div>
+      </button>
+    `
+    )
+    .join("");
+  resultsBox.classList.remove("hidden");
+
+  resultsBox.querySelectorAll("[data-city-idx]").forEach(btn => {
+    btn.addEventListener("pointerdown", ev => {
+      pointerInCityMenu = true;
+      if (ev.pointerType === "mouse") {
+        ev.preventDefault();
+      }
+      setTimeout(() => { pointerInCityMenu = false; }, 350);
+    });
+    btn.addEventListener("click", ev => {
+      ev.preventDefault();
+      pointerInCityMenu = false;
+      const picked = state.cityDropdownMatches[Number(btn.getAttribute("data-city-idx"))];
+      if (!picked) return;
+      selectCityMatch(picked);
+    });
+  });
+}
+
+function selectCityMatch(picked) {
+  const d = getActiveDraft();
+  if (!d || !picked) return;
+  applyPickedCityToDraft(d, picked);
+  state.modalError = "";
+  const cityInp = document.getElementById("inpCity");
+  const latInp = document.getElementById("inpLat");
+  const lonInp = document.getElementById("inpLon");
+  const utcSel = document.getElementById("inpManualUtc");
+  const resultsBox = document.getElementById("cityResultsBox");
+  if (cityInp) cityInp.value = picked.full;
+  if (latInp) latInp.value = String(picked.lat);
+  if (lonInp) lonInp.value = String(picked.lon);
+  if (utcSel) utcSel.value = "";
+  if (resultsBox) resultsBox.classList.add("hidden");
+  refreshModalDynamicState();
 }
 
 function wireModalInputs() {
-  const rerenderIds = ["inpDate", "inpTime", "inpTimeUnknown", "inpEnnCore", "inpManualUtc"];
-  for (const id of rerenderIds) {
+  // All standard inputs update draft + dynamic readouts IN-PLACE without destroying DOM focus!
+  const allIds = [
+    "inpLabel", "inpDate", "inpTime", "inpTimeUnknown",
+    "inpManualUtc", "inpMbti", "inpEnnCore", "inpWing", "inpInstinct", "inpHouseSys"
+  ];
+  for (const id of allIds) {
     const el = document.getElementById(id);
-    if (el) {
-      el.addEventListener("change", () => {
-        syncDraftFromDom();
-        renderSetupModal();
-      });
-    }
+    if (!el) continue;
+    const handler = () => {
+      state.modalError = "";
+      syncDraftFromDom();
+      refreshModalDynamicState();
+    };
+    el.addEventListener("input", handler);
+    el.addEventListener("change", handler);
   }
 
-  for (const id of ["inpMbti", "inpWing", "inpInstinct", "inpHouseSys", "inpLabel", "inpLat", "inpLon"]) {
+  for (const id of ["inpLat", "inpLon"]) {
     const el = document.getElementById(id);
-    if (el) {
-      el.addEventListener("input", () => syncDraftFromDom());
-    }
+    if (!el) continue;
+    el.addEventListener("input", () => {
+      const d = getActiveDraft();
+      const latEl = document.getElementById("inpLat");
+      const lonEl = document.getElementById("inpLon");
+      if (d && latEl && lonEl && latEl.value !== "" && lonEl.value !== "") {
+        d.lat = Number(latEl.value);
+        d.lon = Number(lonEl.value);
+        d.hasManualCoords = true;
+        d.cityResolved = false;
+      }
+      state.modalError = "";
+      refreshModalDynamicState();
+    });
   }
 
   const cityInp = document.getElementById("inpCity");
   const resultsBox = document.getElementById("cityResultsBox");
   if (cityInp && resultsBox) {
-    cityInp.addEventListener("input", () => {
-      const q = cityInp.value.trim().toLowerCase();
-      getActiveDraft().cityLabel = cityInp.value;
-      if (q.length < 2) {
-        resultsBox.classList.add("hidden");
-        return;
-      }
-      const matches = [];
-      for (const row of appData.cities) {
-        const [name, region, cc, lat, lon, tz, alt] = row;
-        const full = region ? `${name}, ${region}, ${cc}` : `${name}, ${cc}`;
-        const lowFull = full.toLowerCase();
-        if (lowFull.startsWith(q) || (alt && alt.startsWith(q)) || lowFull.includes(q)) {
-          matches.push({ full, lat, lon, tz, starts: lowFull.startsWith(q) ? 0 : 1 });
-          if (matches.length >= 24) break;
-        }
-      }
-      matches.sort((a, b) => a.starts - b.starts);
-      const top = matches.slice(0, 8);
-      if (!top.length) {
-        resultsBox.classList.add("hidden");
-        return;
-      }
-      resultsBox.innerHTML = top
-        .map(
-          (m, idx) => `
-          <button type="button" class="city-option" data-city-idx="${idx}">
-            <div style="font-weight:600;">${escHtml(m.full)}</div>
-            <div style="font-size:0.72rem;color:var(--ink-muted);">${escHtml(m.tz)} \u00B7 ${m.lat.toFixed(2)}\u00B0, ${m.lon.toFixed(2)}\u00B0</div>
-          </button>
-        `
-        )
-        .join("");
-      resultsBox.classList.remove("hidden");
+    resultsBox.addEventListener("pointerdown", () => {
+      pointerInCityMenu = true;
+      setTimeout(() => { pointerInCityMenu = false; }, 350);
+    });
 
-      resultsBox.querySelectorAll("[data-city-idx]").forEach(btn => {
-        btn.addEventListener("click", () => {
-          const picked = top[Number(btn.getAttribute("data-city-idx"))];
-          if (!picked) return;
-          syncDraftFromDom();
-          const d = getActiveDraft();
-          d.cityLabel = picked.full;
-          d.lat = picked.lat;
-          d.lon = picked.lon;
-          d.ianaTz = picked.tz;
-          d.manualOffsetMinutes = null;
-          renderSetupModal();
-        });
-      });
+    cityInp.addEventListener("input", () => {
+      const d = getActiveDraft();
+      d.cityLabel = cityInp.value;
+      d.cityResolved = false;
+      d.hasManualCoords = false;
+      state.modalError = "";
+      state.cityHighlightIdx = 0;
+      const matches = searchCities(cityInp.value, appData.cities, 8);
+      renderCityDropdown(resultsBox, matches);
+      refreshModalDynamicState();
+    });
+
+    cityInp.addEventListener("keydown", ev => {
+      if (!state.cityDropdownMatches.length || resultsBox.classList.contains("hidden")) return;
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        state.cityHighlightIdx = (state.cityHighlightIdx + 1) % state.cityDropdownMatches.length;
+        renderCityDropdown(resultsBox, state.cityDropdownMatches);
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        state.cityHighlightIdx = (state.cityHighlightIdx - 1 + state.cityDropdownMatches.length) % state.cityDropdownMatches.length;
+        renderCityDropdown(resultsBox, state.cityDropdownMatches);
+      } else if (ev.key === "Enter") {
+        ev.preventDefault();
+        const picked = state.cityDropdownMatches[state.cityHighlightIdx] || state.cityDropdownMatches[0];
+        if (picked) selectCityMatch(picked);
+      }
+    });
+
+    cityInp.addEventListener("blur", () => {
+      const blurredDraft = getActiveDraft();
+      setTimeout(() => {
+        if (pointerInCityMenu) return;
+        if (!document.body.contains(cityInp)) {
+          tryAutoResolveDraftCity(blurredDraft, { updateDom: false });
+          return;
+        }
+        resultsBox.classList.add("hidden");
+        tryAutoResolveDraftCity(blurredDraft, { updateDom: true });
+        refreshModalDynamicState();
+      }, 150);
     });
   }
 }
@@ -1654,8 +2034,14 @@ function renderAll() {
   attachWheelTooltips();
 }
 
-// Global Event Delegation
 function setupGlobalEvents() {
+  document.addEventListener("keydown", ev => {
+    if (ev.key === "Escape" && state.modalOpen) {
+      state.modalOpen = false;
+      renderSetupModal();
+    }
+  });
+
   document.addEventListener("click", ev => {
     const modalBtn = ev.target.closest("[data-modal-action]");
     if (modalBtn) {
@@ -1668,6 +2054,8 @@ function setupGlobalEvents() {
       }
       if (act === "mode") {
         syncDraftFromDom();
+        tryAutoResolveDraftCity(getActiveDraft());
+        state.modalError = "";
         state.modalMode = modalBtn.getAttribute("data-mode") === "couple" ? "couple" : "solo";
         if (state.modalMode === "solo") state.modalSlot = "a";
         renderSetupModal();
@@ -1675,6 +2063,8 @@ function setupGlobalEvents() {
       }
       if (act === "slot") {
         syncDraftFromDom();
+        tryAutoResolveDraftCity(getActiveDraft());
+        state.modalError = "";
         state.modalSlot = modalBtn.getAttribute("data-slot") === "b" ? "b" : "a";
         renderSetupModal();
         return;
@@ -1698,35 +2088,83 @@ function setupGlobalEvents() {
         return;
       }
       if (act === "load-sample") {
-        state.draftA = cloneObj(appData.samples.sagan);
-        state.draftB = cloneObj(appData.samples.leguin);
+        state.mode = state.modalMode;
+        state.isSamplePreview = true;
+        state.isSharedPreview = false;
+        state.inputA = cloneObj(appData.samples.sagan);
+        state.inputB = state.mode === "couple" ? cloneObj(appData.samples.leguin) : null;
+        state.activeSlot = "a";
+        state.selectedId = "sun";
+        state.modalOpen = false;
         renderSetupModal();
+        recomputeAllAndSynthesize({ save: false });
+        showToast(state.mode === "couple" ? "Loaded sample couple (Sagan & Le Guin)." : "Loaded sample chart (Carl Sagan).");
         return;
       }
       if (act === "clear-storage") {
         try {
-          localStorage.clear();
+          localStorage.removeItem(STORAGE_KEY);
+          localStorage.removeItem(LEGACY_STORAGE_KEY);
         } catch (_e) { /* noop */ }
         if (window.location.hash) {
           history.replaceState(null, "", window.location.pathname + window.location.search);
         }
-        state.mode = "solo";
-        state.inputA = cloneObj(appData.samples.sagan);
-        state.inputB = null;
-        state.modalOpen = false;
+        state.isSharedPreview = false;
+        state.draftA = cleanBlankDraft();
+        state.draftB = cleanBlankDraft();
+        state.modalError = "";
         renderSetupModal();
-        recomputeAllAndSynthesize({ save: false });
-        showToast("Cleared saved browser data.");
+        showToast("Cleared saved browser data. Ready for fresh input.");
         return;
       }
       if (act === "save-generate") {
         syncDraftFromDom();
+        tryAutoResolveDraftCity(state.draftA);
+        if (state.modalMode === "couple") {
+          tryAutoResolveDraftCity(state.draftB);
+        }
+
+        const errA = validateDraft(state.draftA, state.draftA.label.trim() || "Person 1");
+        if (errA) {
+          state.modalError = errA;
+          if (state.modalSlot !== "a") {
+            state.modalSlot = "a";
+            renderSetupModal();
+          } else {
+            refreshModalDynamicState();
+          }
+          return;
+        }
+
+        if (state.modalMode === "couple") {
+          const errB = validateDraft(state.draftB, state.draftB.label.trim() || "Person 2");
+          if (errB) {
+            state.modalError = errB;
+            if (state.modalSlot !== "b") {
+              state.modalSlot = "b";
+              renderSetupModal();
+            } else {
+              refreshModalDynamicState();
+            }
+            return;
+          }
+        }
+
+        state.isSamplePreview = false;
+        state.isSharedPreview = false;
         state.mode = state.modalMode;
         state.inputA = cloneObj(state.draftA);
-        state.inputB = state.mode === "couple" ? cloneObj(state.draftB) : state.inputB;
+        state.inputA.label = resolveDisplayLabel(state.inputA, state.mode, "a");
+        if (state.mode === "couple") {
+          state.inputB = cloneObj(state.draftB);
+          state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
+        } else if (state.inputB?.isSample) {
+          state.inputB = null;
+        }
         state.activeSlot = "a";
         state.selectedId = "sun";
         state.modalOpen = false;
+        state.modalError = "";
         if (window.location.hash) {
           history.replaceState(null, "", window.location.pathname + window.location.search);
         }
@@ -1745,13 +2183,21 @@ function setupGlobalEvents() {
     } else if (action === "set-mode") {
       const targetMode = actionEl.getAttribute("data-mode");
       if (targetMode === state.mode) return;
-      if (targetMode === "couple" && !state.inputB) {
-        openSetupModal({ forceMode: "couple", forceSlot: "b" });
-        return;
+      if (targetMode === "couple") {
+        if (state.isSamplePreview) {
+          state.mode = "couple";
+          state.inputB = cloneObj(appData.samples.leguin);
+          recomputeAllAndSynthesize({ save: false });
+          return;
+        }
+        if (!state.inputB || state.inputB.isSample) {
+          openSetupModal({ forceMode: "couple", forceSlot: "b" });
+          return;
+        }
       }
       state.mode = targetMode;
       if (state.mode === "solo" && state.tab === "synastry") state.tab = "wheel";
-      recomputeAllAndSynthesize({ save: true });
+      recomputeAllAndSynthesize({ save: !state.isSamplePreview });
     } else if (action === "switch-slot") {
       const slot = actionEl.getAttribute("data-slot");
       if (slot && slot !== state.activeSlot) {
@@ -1763,6 +2209,11 @@ function setupGlobalEvents() {
       persistState();
       renderAll();
     } else if (action === "copy-share") {
+      if (state.isSamplePreview) {
+        openSetupModal();
+        showToast("Enter your chart details first to create a shareable link.");
+        return;
+      }
       const hash = encodeShareFragment(state.mode, state.inputA, state.inputB);
       const url = `${window.location.origin}${window.location.pathname}${hash}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1842,6 +2293,11 @@ function setupGlobalEvents() {
 }
 
 async function initApp() {
+  // Purge legacy v1 storage that accidentally persisted sample label "Carl Sagan"
+  try {
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch (_e) { /* noop */ }
+
   const [chironResp, citiesResp, samplesResp] = await Promise.all([
     fetch("./data/chiron_1920_2040.json"),
     fetch("./data/cities.json"),
@@ -1854,9 +2310,11 @@ async function initApp() {
 
   setupGlobalEvents();
 
-  // Priority 1: #v1= shared URL fragment
+  // Priority 1: #v1= shared URL fragment (read-only preview so friend's localStorage stays safe)
   const shared = decodeShareFragment(window.location.hash);
   if (shared) {
+    state.isSamplePreview = false;
+    state.isSharedPreview = true;
     state.mode = shared.mode;
     state.inputA = shared.inputA;
     state.inputB = shared.inputB;
@@ -1864,16 +2322,18 @@ async function initApp() {
     return;
   }
 
-  // Priority 2: Saved localStorage profile
+  // Priority 2: Valid user-saved v2 localStorage profile
   try {
     const savedRaw = localStorage.getItem(STORAGE_KEY);
     if (savedRaw) {
       const saved = JSON.parse(savedRaw);
-      if (saved && saved.inputA) {
-        state.mode = saved.mode === "couple" && saved.inputB ? "couple" : "solo";
+      if (saved && saved.inputA && !saved.inputA.isSample) {
+        state.isSamplePreview = false;
+        state.isSharedPreview = false;
+        state.mode = saved.mode === "couple" && saved.inputB && !saved.inputB.isSample ? "couple" : "solo";
         state.theme = saved.theme === "parchment" ? "parchment" : "night";
         state.inputA = saved.inputA;
-        state.inputB = saved.inputB || null;
+        state.inputB = saved.inputB && !saved.inputB.isSample ? saved.inputB : null;
         await recomputeAllAndSynthesize({ save: false });
         return;
       }
@@ -1882,11 +2342,15 @@ async function initApp() {
     // Fall through to first-visit onboarding
   }
 
-  // Priority 3: Clean first-visit state with Sample Almanac underneath + Setup Modal open
+  // Priority 3: Synchronous sample preview underneath + IMMEDIATE clean blank Setup Modal (zero network delay)
+  state.isSamplePreview = true;
+  state.isSharedPreview = false;
   state.mode = "solo";
   state.inputA = cloneObj(appData.samples.sagan);
-  state.inputB = cloneObj(appData.samples.leguin);
-  await recomputeAllAndSynthesize({ save: false });
+  state.inputB = null;
+  recomputeChartsSync();
+  state.synthStatus = "ready";
+  renderAll();
   openSetupModal({ forceMode: "solo", forceSlot: "a" });
 }
 

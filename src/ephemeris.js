@@ -216,11 +216,11 @@ export function resolveBirthUtc({ dateStr, timeStr, timeUnknown, ianaTz, manualO
     };
   }
 
-  if (!ianaTz || timeUnknown) {
+  if (!ianaTz) {
     return {
       utcDate: new Date(localEpochAsUtc),
       offsetMinutes: 0,
-      offsetLabel: "UTC+00:00 (Solar Noon)",
+      offsetLabel: timeUnknown ? "UTC+00:00 (Solar Noon)" : "UTC+00:00",
       isPre1970: year < 1970,
       isAmbiguousFold: false,
       usedManualOffset: false
@@ -235,12 +235,12 @@ export function resolveBirthUtc({ dateStr, timeStr, timeUnknown, ianaTz, manualO
   // Check +/- 2 hours around finalUtcMs to flag DST fall-back fold ambiguity
   const offBefore = getIanaOffsetMinutesAtUtc(finalUtcMs - 7200 * 1000, ianaTz);
   const offAfter = getIanaOffsetMinutesAtUtc(finalUtcMs + 7200 * 1000, ianaTz);
-  const isAmbiguousFold = offBefore !== offAfter;
+  const isAmbiguousFold = !timeUnknown && offBefore !== offAfter;
 
   return {
     utcDate: new Date(finalUtcMs),
     offsetMinutes: off2,
-    offsetLabel: formatUtcOffset(off2),
+    offsetLabel: timeUnknown ? `${formatUtcOffset(off2)} (Solar Noon)` : formatUtcOffset(off2),
     isPre1970: year < 1970,
     isAmbiguousFold,
     usedManualOffset: false
@@ -264,7 +264,8 @@ function getIanaOffsetMinutesAtUtc(utcMs, ianaTz) {
     for (const p of parts) {
       if (p.type !== "literal") map[p.type] = Number(p.value);
     }
-    const asUtc = Date.UTC(map.year, (map.month || 1) - 1, map.day || 1, map.hour || 0, map.minute || 0, map.second || 0);
+    const normHour = (map.hour || 0) % 24;
+    const asUtc = Date.UTC(map.year, (map.month || 1) - 1, map.day || 1, normHour, map.minute || 0, map.second || 0);
     return Math.round((asUtc - utcMs) / 60000);
   } catch (_e) {
     return 0;

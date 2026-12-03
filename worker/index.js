@@ -18,7 +18,7 @@ const SYSTEM_INSTRUCTION = [
   "3. Never use contrast frames such as 'It is not X, it is Y' or 'less like X, more like Y'. State directly how the placement operates.",
   "4. Avoid filler words: delve, crucial, pivotal, tapestry, testament, underscore, foster, streamline, robust, seamless, paradigm, synergy, holistic, multifaceted, nuanced, empower, overarching.",
   "5. Never invent personal names. Use '{{PERSON_A}}' for Person 1 and '{{PERSON_B}}' for Person 2 when referring to people in Couple Mode.",
-  "6. When mbti or ennCore is null, focus those paragraphs on practical cognitive style or core motivation inferred honestly from the chart and note gently that adding MBTI or Enneagram in Settings sharpens that lens."
+  "6. When mbti or ennCore is null, focus those paragraphs on practical cognitive style or core motivation inferred honestly from the chart and note gently that adding MBTI or Enneagram in Birth & Type sharpens that lens."
 ].join("\n");
 
 const ITEM_PATCH_SCHEMA = {
@@ -215,7 +215,7 @@ export default {
       return jsonResp({ ok: false, reason: "not_found" }, 404, origin);
     }
 
-    if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    if (!origin || !ALLOWED_ORIGINS.has(origin)) {
       return jsonResp({ ok: false, reason: "origin_not_allowed" }, 403, origin);
     }
 
@@ -232,6 +232,12 @@ export default {
     }
 
     const scope = body?.scope === "couple" ? "couple" : "profile";
+    if (scope === "couple" && (!body?.profileA?.bodies || !body?.profileB?.bodies)) {
+      return jsonResp({ ok: false, reason: "invalid_payload" }, 400, origin);
+    }
+    if (scope === "profile" && !body?.profile?.bodies) {
+      return jsonResp({ ok: false, reason: "invalid_payload" }, 400, origin);
+    }
     const canonicalObj = scope === "couple"
       ? { v: 1, scope, profileA: body.profileA, profileB: body.profileB, synLinks: body.synLinks }
       : { v: 1, scope, profile: body.profile };

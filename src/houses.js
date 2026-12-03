@@ -22,7 +22,7 @@ const RAD2DEG = 180 / Math.PI;
 export function computeAnglesAndHouses(Astronomy, utcDate, {
   latDeg = 0,
   lonEastDeg = 0,
-  houseSystem = "whole-sign",
+  houseSystem = "placidus",
   timeUnknown = false,
   bodies = {}
 }) {
@@ -59,13 +59,16 @@ export function computeAnglesAndHouses(Astronomy, utcDate, {
   // Exact Midheaven (upper meridian intersection with ecliptic)
   const mcDeg = normalizeDeg(Math.atan2(Math.sin(theta), Math.cos(theta) * Math.cos(eps)) * RAD2DEG);
 
-  // Exact Eastern Ascendant (verified sin(H) < 0 across Northern and Southern hemispheres)
-  const ascDeg = normalizeDeg(
+  // Exact Eastern Ascendant (verified sin(H) < 0 across all latitudes including polar circles)
+  let ascDeg = normalizeDeg(
     Math.atan2(
       Math.cos(theta),
       -(Math.sin(theta) * Math.cos(eps) + Math.tan(phi) * Math.sin(eps))
     ) * RAD2DEG
   );
+  if (Math.cos(eps) + Math.sin(theta) * Math.tan(phi) * Math.sin(eps) < 0) {
+    ascDeg = normalizeDeg(ascDeg + 180);
+  }
 
   let effectiveHouseSystem = houseSystem;
   let cusps;
@@ -144,41 +147,12 @@ function buildAngleItem(id, name, shortRole, glyph, lon, house, roleHint, isSola
 // Iterative Placidus semi-arc trisection for cusps 11, 12, 2, 3
 function computePlacidusCusps(ramcDeg, epsDeg, latDeg, ascDeg, mcDeg) {
   const eps = epsDeg * DEG2RAD;
-  const phi = latDeg * DEG2RAD;
-  const tanPhi = Math.tan(phi);
-  const sinEps = Math.sin(eps);
-  const cosEps = Math.cos(eps);
-
-  function solveCusp(fraction, isNocturnal) {
-    let lon = normalizeDeg(mcDeg + (isNocturnal ? 180 + fraction * 90 : fraction * 90));
-    for (let iter = 0; iter < 24; iter++) {
-      const sinDec = sinEps * Math.sin(lon * DEG2RAD);
-      const cosDec = Math.sqrt(Math.max(1e-9, 1 - sinDec * sinDec));
-      const tanDec = sinDec / cosDec;
-      const arg = -tanPhi * tanDec;
-      if (Math.abs(arg) >= 0.9995) return null;
-      const dsaDeg = Math.acos(arg) * RAD2DEG;
-      const targetRaDeg = isNocturnal
-        ? normalizeDeg(ramcDeg + 180 + fraction * (180 - dsaDeg))
-        : normalizeDeg(ramcDeg + fraction * dsaDeg);
-      const raRad = targetRaDeg * DEG2RAD;
-      lon = normalizeDeg(Math.atan2(Math.sin(raRad), Math.cos(raRad) * cosEps) * RAD2DEG);
-    }
-    return lon;
-  }
-
-  const c11 = solveCusp(1 / 3, false);
-  const c12 = solveCusp(2 / 3, false);
-  const c2 = solveCusp(2 / 3, true);
-  const c3 = solveCusp(1 / 3, true);
-  if (c11 === null || c12 === null || c2 === null || c3 === null) return null;
-
-  // Note nocturnal semi-arc progresses from IC (c4 = mc+180): 1/3 -> c3 (before IC, so ramc+180 - 1/3 NSA) and after IC -> c5, c6!
-  // Let's compute c5 (1/3 NSA past IC) and c6 (2/3 NSA past IC), then c11=c5+180? No: in Placidus:
-  // Cusp 11 = RAMC + 1/3 DSA; Cusp 12 = RAMC + 2/3 DSA;
-  // Cusp 2 = RAMC + 180 - 2/3 NSA? Wait: moving counter-clockwise along ecliptic (increasing RA):
-  // MC (10) -> 11 (+1/3 DSA) -> 12 (+2/3 DSA) -> ASC (1, +1 DSA) -> 2 (IC - 2/3 NSA = RAMC + 180 - 2/3 NSA) -> 3 (IC - 1/3 NSA = RAMC + 180 - 1/3 NSA) -> IC (4, RAMC + 180)!
+  const tanPhi = Math.tan(latDeg * DEG2RAD);
   return computeVerifiedPlacidusArray(ramcDeg, eps, tanPhi, ascDeg, mcDeg);
+}
+
+export function ordinalHouse(n) {
+  return `${n}${ordinalSuffix(n)} House`;
 }
 
 function computeVerifiedPlacidusArray(ramcDeg, eps, tanPhi, ascDeg, mcDeg) {

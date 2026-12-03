@@ -69,17 +69,28 @@ function writeLocalCache(key, data) {
   }
 }
 
+async function postWithTimeout(bodyObj, timeoutMs = 12000) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    return await fetch(WORKER_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(bodyObj),
+      ...(ctrl ? { signal: ctrl.signal } : {})
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function fetchProfileSynthesis(profile) {
   const geom = buildProfileGeometryPayload(profile);
   const hash = (await sha256Hex(JSON.stringify({ kind: "profile_v1", geom }))).slice(0, 32);
   const cached = readLocalCache(hash);
   if (cached) return { ok: true, source: "local_cache", data: cached };
 
-  const resp = await fetch(WORKER_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope: "profile", cacheKey: hash, profile: geom })
-  });
+  const resp = await postWithTimeout({ scope: "profile", cacheKey: hash, profile: geom });
   if (!resp.ok) {
     return { ok: false, status: resp.status };
   }
@@ -106,11 +117,7 @@ export async function fetchCoupleSynthesis(profileA, profileB, synastryBundle) {
   const cached = readLocalCache(hash);
   if (cached) return { ok: true, source: "local_cache", data: cached };
 
-  const resp = await fetch(WORKER_ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scope: "couple", cacheKey: hash, profileA: geomA, profileB: geomB, synLinks })
-  });
+  const resp = await postWithTimeout({ scope: "couple", cacheKey: hash, profileA: geomA, profileB: geomB, synLinks });
   if (!resp.ok) {
     return { ok: false, status: resp.status };
   }
@@ -244,17 +251,19 @@ export function decodeShareFragment(hashStr) {
 }
 
 function packInput(inp) {
+  const hasLatLon = inp.lat !== null && inp.lat !== undefined && inp.lon !== null && inp.lon !== undefined &&
+    Number.isFinite(Number(inp.lat)) && Number.isFinite(Number(inp.lon));
   return {
     l: String(inp.label || "").slice(0, 32),
     d: inp.dateStr,
     t: inp.timeUnknown ? "" : (inp.timeStr || ""),
     u: inp.timeUnknown ? 1 : 0,
     c: String(inp.cityLabel || "").slice(0, 60),
-    la: Number((inp.lat || 0).toFixed(4)),
-    lo: Number((inp.lon || 0).toFixed(4)),
+    la: hasLatLon ? Number(Number(inp.lat).toFixed(4)) : null,
+    lo: hasLatLon ? Number(Number(inp.lon).toFixed(4)) : null,
     tz: inp.ianaTz || "",
     mo: typeof inp.manualOffsetMinutes === "number" ? inp.manualOffsetMinutes : null,
-    hs: inp.houseSystem === "placidus" ? "p" : "w",
+    hs: inp.houseSystem === "whole-sign" ? "w" : "p",
     mb: inp.mbti || "",
     ec: inp.ennCore || null,
     ew: inp.ennWing || "",
@@ -263,17 +272,22 @@ function packInput(inp) {
 }
 
 function unpackInput(p, fallbackLabel) {
+  const hasCoords = p.la !== null && p.la !== undefined && p.lo !== null && p.lo !== undefined &&
+    Number.isFinite(Number(p.la)) && Number.isFinite(Number(p.lo));
   return {
+    isSample: false,
     label: p.l || fallbackLabel,
     dateStr: /^\d{4}-\d{2}-\d{2}$/.test(p.d || "") ? p.d : "1990-06-15",
     timeStr: p.t || "",
     timeUnknown: Boolean(p.u),
     cityLabel: p.c || "",
-    lat: Number(p.la) || 0,
-    lon: Number(p.lo) || 0,
+    cityResolved: Boolean(p.c && hasCoords),
+    hasManualCoords: Boolean(!p.c && hasCoords),
+    lat: hasCoords ? Number(p.la) : null,
+    lon: hasCoords ? Number(p.lo) : null,
     ianaTz: p.tz || "UTC",
     manualOffsetMinutes: typeof p.mo === "number" ? p.mo : null,
-    houseSystem: p.hs === "p" ? "placidus" : "whole-sign",
+    houseSystem: p.hs === "w" ? "whole-sign" : "placidus",
     mbti: p.mb || "",
     ennCore: p.ec ? Number(p.ec) : null,
     ennWing: p.ew || "",
