@@ -72,7 +72,7 @@ import {
   renderNatalWheelSVG,
   renderTransitTimelineSVG
 } from "../src/wheel-svg.js";
-import { isOriginAllowed } from "../worker/index.js";
+import workerDefault, { isOriginAllowed } from "../worker/index.js";
 
 const rootDir = path.resolve(import.meta.dirname, "..");
 const require = createRequire(import.meta.url);
@@ -176,6 +176,35 @@ test("Magi Geometry: <=3.0 deg orbs, 150 deg Quincunx, equator-straddling Parall
   assert.equal(lonAsps.length, 1);
   assert.equal(lonAsps[0].type, "Quincunx");
   assert.equal(lonAsps[0].isExactPrecision, true);
+
+  // 1b. 3-point Boundary-Value Analysis on Magi longitude (2.99 / 3.00 / 3.01 deg) and Exact Precision (0.54 / 0.55 / 0.56 deg)
+  for (const [delta, expectMatch, expectExact] of [
+    [0.54, true, true],
+    [0.55, true, true],
+    [0.56, true, false],
+    [2.99, true, false],
+    [3.00, true, false],
+    [3.01, false, false]
+  ]) {
+    const bvaRes = computeMagiLonAspects(
+      { sun: { id: "sun", name: "Sun", lon: 10.0 }, venus: { id: "venus", name: "Venus", lon: 130.0 + delta } },
+      ["sun", "venus"]
+    );
+    assert.equal(bvaRes.length, expectMatch ? 1 : 0, `Longitude BVA delta=${delta}`);
+    if (expectMatch) {
+      assert.equal(bvaRes[0].isExactPrecision, expectExact, `ExactPrecision BVA delta=${delta}`);
+    }
+  }
+
+  // 1c. 3-point BVA on Helio Parallel declination orb (0.29 / 0.30 / 0.31 deg)
+  for (const [delta, expectMatch] of [[0.29, true], [0.30, true], [0.31, false]]) {
+    const hRes = computeDeclinationAspects(
+      { mars: { id: "mars", name: "Mars", dec: 2.0 }, jupiter: { id: "jupiter", name: "Jupiter", dec: 2.0 + delta } },
+      ["mars", "jupiter"],
+      { coordKey: "dec", maxOrb: 0.30, parallelType: "Helio Parallel", contraType: "Helio Contra-Parallel" }
+    );
+    assert.equal(hRes.length, expectMatch ? 1 : 0, `Helio Parallel BVA delta=${delta}`);
+  }
 
   // 2. Independent Parallel / Contra-Parallel + zero-plane guard
   const mockDec = {
@@ -299,8 +328,11 @@ test("Personal Transits & 6-Month Outer-Planet Chapter Scanner (<100 ms)", () =>
   const trStd = computePersonalTransits(Astronomy, target, profStd, chironTable);
   hydrateTransitReadings(trStd, profStd, null, null);
   assert.ok(trStd.skySummary.length === 2);
+  assert.ok(trStd.chapterArcs.length > 0, "Expected at least one outer chapter arc for reference date");
   const tlSvg = renderTransitTimelineSVG(trStd.chapterArcs, { targetDateIso: trStd.targetDateIso, centerDate: target });
-  assert.ok(tlSvg.includes("svg") || tlSvg.includes("almanac-soft"));
+  assert.ok(tlSvg.includes("<svg"), "Non-empty chapterArcs must render timeline <svg>");
+  const tlEmpty = renderTransitTimelineSVG([], { targetDateIso: trStd.targetDateIso, centerDate: target });
+  assert.ok(tlEmpty.includes("almanac-soft") && !tlEmpty.includes("<svg"), "Empty chapterArcs must render empty-state card without <svg>");
 
   const biSvg = renderConcentricBiWheelSVG({
     innerProfile: profStd,
@@ -659,4 +691,201 @@ test("3-Pillar Multisystem Synthesis, Zero-Nag Skipped Metrics, Relationship Con
   assert.equal(parsedBackup.passport.relationshipContext, "platonic");
   assert.equal(parsedBackup.passport.inputA.birthSkipped, true);
   assert.equal(parsedBackup.passport.inputB.label, "Taylor");
+});
+
+test("Cloudflare Worker fetch() handles CORS, validation, KV cache hits, quotas, and voice-guard negative caching", async () => {
+  function makeMockKv(initial = {}) {
+    const store = new Map(Object.entries(initial));
+    let puts = 0;
+    return {
+      get: async (k, type) => {
+        if (!store.has(k)) return null;
+        const val = store.get(k);
+        return type === "json" ? JSON.parse(val) : val;
+      },
+      put: async (k, v, _opts) => {
+        puts++;
+        store.set(k, String(v));
+      },
+      getPutCount: () => puts,
+      store
+    };
+  }
+
+  const origin = "https://kntckygentleman.github.io";
+  const sampleProfilePayload = {
+    scope: "portrait",
+    chartSystem: "placidus",
+    profile: { bodies: { sun: { signName: "Scorpio" }, moon: { signName: "Sagittarius" } } }
+  };
+
+  // 1. OPTIONS preflight & GET /health
+  const optResp = await workerDefault.fetch(new Request("https://meridian-synth.workers.dev/v1/synthesize", { method: "OPTIONS", headers: { Origin: origin } }), {});
+  assert.equal(optResp.status, 204);
+  assert.equal(optResp.headers.get("Access-Control-Allow-Origin"), origin);
+
+  const kv1 = makeMockKv();
+  const healthResp = await workerDefault.fetch(
+    new Request("https://meridian-synth.workers.dev/health", { method: "GET", headers: { Origin: origin } }),
+    { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+  );
+  assert.equal(healthResp.status, 200);
+  const healthJson = await healthResp.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.kvBound, true);
+  assert.equal(healthJson.geminiConfigured, true);
+
+  // 2. Disallowed Origin -> 403, oversized -> 413, invalid JSON -> 400, missing bodies -> 400
+  const badOrig = await workerDefault.fetch(
+    new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+      method: "POST",
+      headers: { Origin: "https://evil.example.com" },
+      body: JSON.stringify(sampleProfilePayload)
+    }),
+    { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+  );
+  assert.equal(badOrig.status, 403);
+
+  const bigBody = "x".repeat(42005);
+  const tooBig = await workerDefault.fetch(
+    new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+      method: "POST",
+      headers: { Origin: origin },
+      body: bigBody
+    }),
+    { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+  );
+  assert.equal(tooBig.status, 413);
+
+  const badJson = await workerDefault.fetch(
+    new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+      method: "POST",
+      headers: { Origin: origin },
+      body: "{not-json"
+    }),
+    { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+  );
+  assert.equal(badJson.status, 400);
+
+  const missingBodies = await workerDefault.fetch(
+    new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+      method: "POST",
+      headers: { Origin: origin },
+      body: JSON.stringify({ scope: "portrait", profile: {} })
+    }),
+    { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+  );
+  assert.equal(missingBodies.status, 400);
+
+  // 3. Successful upstream synthesis -> KV cached, then cache hit uses 0 KV writes & 0 upstream calls
+  const origFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  try {
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      return new Response(
+        JSON.stringify({
+          output_text: JSON.stringify({
+            shortBadge: "Steady Practical Builder",
+            overviewPortrait: [
+              "You think before speaking and prefer direct answers over vague promises.",
+              "You build routines that protect focus and keep commitments clear."
+            ],
+            items: {
+              sun: { summary: "Direct focus on long projects.", astro: ["Clear priorities."], mbti: [], enneagram: [] }
+            },
+            wiringCards: []
+          })
+        }),
+        { status: 200 }
+      );
+    };
+
+    const missResp = await workerDefault.fetch(
+      new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+        method: "POST",
+        headers: { Origin: origin, "CF-Connecting-IP": "198.51.100.7" },
+        body: JSON.stringify(sampleProfilePayload)
+      }),
+      { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+    );
+    const missJson = await missResp.json();
+    assert.equal(missJson.ok, true);
+    assert.equal(missJson.cached, false);
+    assert.equal(fetchCalls, 1);
+
+    const putsAfterMiss = kv1.getPutCount();
+    const hitResp = await workerDefault.fetch(
+      new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+        method: "POST",
+        headers: { Origin: origin, "CF-Connecting-IP": "198.51.100.7" },
+        body: JSON.stringify(sampleProfilePayload)
+      }),
+      { NATAL_KV: kv1, GEMINI_API_KEY: "test-key" }
+    );
+    const hitJson = await hitResp.json();
+    assert.equal(hitJson.ok, true);
+    assert.equal(hitJson.cached, true);
+    assert.equal(fetchCalls, 1, "KV cache hit must not call upstream Gemini");
+    assert.equal(kv1.getPutCount(), putsAfterMiss, "KV cache hit must perform zero KV writes");
+
+    // 4. Upstream tabloid/slop primary overview -> voice_guard_rejected + 24h negative cache
+    const kvNeg = makeMockKv();
+    globalThis.fetch = async () => {
+      fetchCalls++;
+      return new Response(
+        JSON.stringify({
+          output_text: JSON.stringify({
+            shortBadge: "Cosmic Star",
+            overviewPortrait: ["This is a Cinderella linkage that is cosmic and destined."],
+            items: {},
+            wiringCards: []
+          })
+        }),
+        { status: 200 }
+      );
+    };
+    const rejResp = await workerDefault.fetch(
+      new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+        method: "POST",
+        headers: { Origin: origin, "CF-Connecting-IP": "198.51.100.8" },
+        body: JSON.stringify(sampleProfilePayload)
+      }),
+      { NATAL_KV: kvNeg, GEMINI_API_KEY: "test-key" }
+    );
+    const rejJson = await rejResp.json();
+    assert.equal(rejJson.ok, false);
+    assert.equal(rejJson.reason, "voice_guard_rejected");
+
+    const negCachedResp = await workerDefault.fetch(
+      new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+        method: "POST",
+        headers: { Origin: origin, "CF-Connecting-IP": "198.51.100.8" },
+        body: JSON.stringify(sampleProfilePayload)
+      }),
+      { NATAL_KV: kvNeg, GEMINI_API_KEY: "test-key" }
+    );
+    const negCachedJson = await negCachedResp.json();
+    assert.equal(negCachedJson.ok, false);
+    assert.equal(negCachedJson.reason, "voice_filtered_cached");
+    assert.equal(fetchCalls, 2, "Negative cache hit must bypass upstream Gemini");
+
+    // 5. Daily cap enforcement (150/day) blocks upstream fetch
+    const todayKey = `quota:${new Date().toISOString().slice(0, 10)}`;
+    const kvCap = makeMockKv({ [todayKey]: "150" });
+    const capResp = await workerDefault.fetch(
+      new Request("https://meridian-synth.workers.dev/v1/synthesize", {
+        method: "POST",
+        headers: { Origin: origin, "CF-Connecting-IP": "198.51.100.9" },
+        body: JSON.stringify(sampleProfilePayload)
+      }),
+      { NATAL_KV: kvCap, GEMINI_API_KEY: "test-key" }
+    );
+    const capJson = await capResp.json();
+    assert.equal(capJson.ok, false);
+    assert.equal(capJson.reason, "daily_cap_reached");
+    assert.equal(fetchCalls, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

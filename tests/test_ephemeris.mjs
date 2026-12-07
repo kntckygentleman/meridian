@@ -39,7 +39,8 @@ test("Ephemeris precession-of-date, Placidus houses, and Chiron match reference 
   assert.equal(houses.ascItem.signName, "Taurus");
   assert.equal(houses.mcItem.signName, "Aquarius");
 
-  // Verify morning spring chart in Daylight Saving Time resolves Leo Rising & 10th-house Sun (never Capricorn)
+  // Independent spherical-trig verification for 2000-05-25 10:15 CDT (41.85N, 87.65W):
+  // MC ~= 26.53 deg (Aries), Asc ~= 129.08 deg (Leo), Cusp 11 ~= 63.27 deg, Sun ~= 64.70 deg -> 11th House
   const cdt = resolveBirthUtc({
     dateStr: "2000-05-25",
     timeStr: "10:15",
@@ -57,8 +58,31 @@ test("Ephemeris precession-of-date, Placidus houses, and Chiron match reference 
     bodies: cdtBodies
   });
   assert.equal(cdtBodies.sun.signName, "Gemini");
+  assert.ok(Math.abs(cdtBodies.sun.lon - 64.70) < 0.08, `Expected Sun ~64.70 deg, got ${cdtBodies.sun.lon}`);
+  assert.ok(Math.abs(cdtHouses.mcDeg - 26.53) < 0.08, `Expected MC ~26.53 deg, got ${cdtHouses.mcDeg}`);
+  assert.ok(Math.abs(cdtHouses.ascDeg - 129.08) < 0.08, `Expected Asc ~129.08 deg, got ${cdtHouses.ascDeg}`);
+  assert.ok(Math.abs(cdtHouses.cusps[10] - 63.27) < 0.15, `Expected Cusp 11 ~63.27 deg, got ${cdtHouses.cusps[10]}`);
   assert.equal(cdtBodies.sun.house, 11);
   assert.equal(cdtHouses.ascItem.signName, "Leo");
+
+  // 75 minutes later (11:30 CDT), MC advances past Aries into Taurus so Sun sits strictly in the 10th House (MC < Sun < Cusp 11)
+  const cdtLate = resolveBirthUtc({
+    dateStr: "2000-05-25",
+    timeStr: "11:30",
+    timeUnknown: false,
+    ianaTz: "America/Chicago",
+    manualOffsetMinutes: null
+  });
+  const cdtLateBodies = computeBodies(Astronomy, cdtLate.utcDate, chironTable);
+  const cdtLateHouses = computeAnglesAndHouses(Astronomy, cdtLate.utcDate, {
+    latDeg: 41.85,
+    lonEastDeg: -87.65,
+    houseSystem: "placidus",
+    timeUnknown: false,
+    bodies: cdtLateBodies
+  });
+  assert.ok(cdtLateHouses.mcDeg < cdtLateBodies.sun.lon && cdtLateBodies.sun.lon < cdtLateHouses.cusps[10]);
+  assert.equal(cdtLateBodies.sun.house, 10);
   assert.equal(ordinalHouse(1), "1st House");
   assert.equal(ordinalHouse(2), "2nd House");
   assert.equal(ordinalHouse(3), "3rd House");

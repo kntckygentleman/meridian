@@ -69,6 +69,8 @@ export function nearMidpoint(lonA, lonB) {
   return normalizeDeg(lonA + delta / 2);
 }
 
+const ORB_EPS = 1e-9;
+
 export function computeMagiLonAspects(itemsMap, bodyIds, { maxOrb = 3.0, exactOrb = 0.55, frame = "geo" } = {}) {
   const keys = bodyIds.filter(k => itemsMap[k] && Number.isFinite(itemsMap[k].lon));
   const out = [];
@@ -79,7 +81,7 @@ export function computeMagiLonAspects(itemsMap, bodyIds, { maxOrb = 3.0, exactOr
       const sep = angularSeparation(a.lon, b.lon);
       for (const [type, meta] of Object.entries(MAGI_ASPECT_META)) {
         const orb = Math.abs(sep - meta.angle);
-        if (orb <= maxOrb) {
+        if (orb <= maxOrb + ORB_EPS) {
           out.push({
             a: a.id,
             b: b.id,
@@ -89,7 +91,7 @@ export function computeMagiLonAspects(itemsMap, bodyIds, { maxOrb = 3.0, exactOr
             frame,
             orb: Number(orb.toFixed(3)),
             orbText: formatDegOrb(orb),
-            isExactPrecision: orb <= exactOrb,
+            isExactPrecision: orb <= exactOrb + ORB_EPS,
             colorVar: meta.colorVar,
             dash: meta.dash,
             friendlyTag: meta.friendlyTag
@@ -122,7 +124,7 @@ export function computeDeclinationAspects(
       const diffContra = Math.abs(valA + valB);
       const nearZeroPlane = Math.min(Math.abs(valA), Math.abs(valB)) <= 0.05;
 
-      if (diffParallel <= maxOrb) {
+      if (diffParallel <= maxOrb + ORB_EPS) {
         out.push({
           a: itemA.id,
           b: itemB.id,
@@ -133,10 +135,10 @@ export function computeDeclinationAspects(
           valB: Number(valB.toFixed(3)),
           orb: Number(diffParallel.toFixed(3)),
           orbText: formatDegOrb(diffParallel),
-          isExactPrecision: diffParallel <= exactOrb
+          isExactPrecision: diffParallel <= exactOrb + ORB_EPS
         });
       }
-      if (!nearZeroPlane && diffContra <= maxOrb) {
+      if (!nearZeroPlane && diffContra <= maxOrb + ORB_EPS) {
         out.push({
           a: itemA.id,
           b: itemB.id,
@@ -147,7 +149,7 @@ export function computeDeclinationAspects(
           valB: Number(valB.toFixed(3)),
           orb: Number(diffContra.toFixed(3)),
           orbText: formatDegOrb(diffContra),
-          isExactPrecision: diffContra <= exactOrb
+          isExactPrecision: diffContra <= exactOrb + ORB_EPS
         });
       }
     }
