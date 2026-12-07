@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -57,7 +58,7 @@ def main() -> int:
                 ("uuid", UUID_RE),
             ):
                 for m in pat.finditer(txt):
-                    if rel == "vendor/astronomy.browser.min.js" and m.group(0).lower().startswith("cosinekitty@"):
+                    if rel in ("vendor/astronomy.browser.min.js", "staged_preview.html") and m.group(0).lower().startswith("cosinekitty@"):
                         continue
                     errors.append(f"{rel}: {label} match '{m.group(0)[:40]}'")
 
@@ -69,6 +70,12 @@ def main() -> int:
         for err in errors:
             sys.stderr.write(f"[CI_GATE_FAIL] {err}\n")
         return 1
+
+    jxa_runner = REPO_ROOT / "scripts" / "run_jxa_tests.py"
+    if Path("/usr/bin/osascript").exists() and jxa_runner.is_file():
+        res = subprocess.run([sys.executable, str(jxa_runner)], check=False)
+        if res.returncode != 0:
+            return res.returncode
 
     print(json.dumps({"ok": True, "checked_samples": sorted(ALLOWED_SAMPLE_IDS)}))
     return 0

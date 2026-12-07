@@ -1,19 +1,19 @@
-// Exact Ascendant, Midheaven, Whole-Sign, Placidus, and Solar Noon House Engine.
+// Exact Ascendant, Midheaven, Placidus, Whole-Sign, Solar Whole-Sign, and House-Free Magi Engine.
 import { SIGNS, formatLon, normalizeDeg, signIndexFromLon } from "./ephemeris.js";
 
 export const HOUSE_ARENAS = [
-  { num: 1, shortLabel: "Presence", title: "Self, Presence & First Impression", arena: "Outward presence, physical bearing, first impressions, and personal interface." },
-  { num: 2, shortLabel: "Resources", title: "Earned Resources, Craft & Security", arena: "Personal income, material independence, practical skills, and grounded steadiness." },
-  { num: 3, shortLabel: "Dialogue", title: "Local Environment, Speech & Learning", arena: "Everyday communication, curiosity, writing, siblings, and mental agility." },
-  { num: 4, shortLabel: "Sanctuary", title: "Home Base, Roots & Private Foundation", arena: "Domestic sanctuary, family roots, personal privacy, and inner grounding." },
-  { num: 5, shortLabel: "Creation", title: "Creative Play, Joy & High-Skill Craft", arena: "Creative output, hobbies, games, romance, and unforced self-expression." },
-  { num: 6, shortLabel: "Rhythm", title: "Daily Work, Systems & Physical Rhythm", arena: "Daily workflows, tools, health habits, service, and practical craft." },
-  { num: 7, shortLabel: "Partnership", title: "One-on-One Partnership & Equals", arena: "Committed partnership, close allies, fair contracts, and direct reciprocity." },
-  { num: 8, shortLabel: "Depth", title: "Shared Stakes, Trust & Deep Honesty", arena: "Deep psychological trust, shared resources, vulnerability, and resilience." },
-  { num: 9, shortLabel: "Horizon", title: "Worldview, Philosophy & Wide Exploration", arena: "Independent philosophy, long-range travel, higher study, and tested convictions." },
-  { num: 10, shortLabel: "Vocation", title: "Public Work, Reputation & Authority", arena: "Career direction, public reputation, long-horizon mastery, and visible leadership." },
-  { num: 11, shortLabel: "Allies", title: "Community, Networks & Future Aims", arena: "Friendships, shared collaborations, social horizon, and long-term aims." },
-  { num: 12, shortLabel: "Solitude", title: "Off-Stage Rest & Inner Reserves", arena: "Private restoration, quiet reflection, unspoken intuition, and off-stage sanctuary." }
+  { num: 1, shortLabel: "Presence", directPhrase: "In how you walk into a room", title: "Self, Presence & First Impression", arena: "How people read you on first meeting and the posture you bring to unfamiliar situations." },
+  { num: 2, shortLabel: "Resources", directPhrase: "With money and tangible craft", title: "Earned Resources & Practical Footing", arena: "How you earn your keep, back yourself materially, and judge what is worth paying for." },
+  { num: 3, shortLabel: "Dialogue", directPhrase: "In everyday conversation and study", title: "Everyday Speech, Writing & Curiosity", arena: "Your daily correspondence, local ties, and how you trade ideas in real time." },
+  { num: 4, shortLabel: "Home Base", directPhrase: "At home behind closed doors", title: "Home Base, Roots & Private Life", arena: "Your private sanctuary, family history, and what helps you genuinely unwind." },
+  { num: 5, shortLabel: "Creation", directPhrase: "In creative work and play", title: "Creative Output, Play & Romance", arena: "What you make for the sheer love of making it, plus courtship and unforced joy." },
+  { num: 6, shortLabel: "Daily Rhythm", directPhrase: "In your weekday habits and craft", title: "Daily Work, Craft & Physical Habits", arena: "How you structure an ordinary Tuesday, care for your body, and keep obligations moving." },
+  { num: 7, shortLabel: "Partnership", directPhrase: "In close one-on-one partnerships", title: "Committed Partnership & Direct Equals", arena: "How you show up across the table from a spouse, close collaborator, or open rival." },
+  { num: 8, shortLabel: "Shared Stakes", directPhrase: "Around shared money and deep trust", title: "Shared Stakes, Candor & Deep Trust", arena: "Joint finances, unspoken loyalties, and moments that test who you actually trust." },
+  { num: 9, shortLabel: "Wide Horizon", directPhrase: "In long-range study and travel", title: "Worldview, Long Study & Wide Travel", arena: "Your governing philosophy, serious study, and appetite for unfamiliar territory." },
+  { num: 10, shortLabel: "Public Work", directPhrase: "At work and in public reputation", title: "Vocation, Reputation & Long-Term Craft", arena: "The work people know you by, visible leadership, and long-horizon ambition." },
+  { num: 11, shortLabel: "Allies", directPhrase: "Among friends and shared projects", title: "Friendships, Allies & Future Plans", arena: "The crews you choose voluntarily and the long-range goals worth building together." },
+  { num: 12, shortLabel: "Solitude", directPhrase: "In private rest and solitude", title: "Off-Stage Solitude & Quiet Recovery", arena: "What happens when the door is shut and nobody needs a performance from you." }
 ];
 
 const DEG2RAD = Math.PI / 180;
@@ -26,15 +26,29 @@ export function computeAnglesAndHouses(Astronomy, utcDate, {
   timeUnknown = false,
   bodies = {}
 }) {
+  if (houseSystem === "magi") {
+    for (const b of Object.values(bodies)) {
+      b.house = null;
+    }
+    return {
+      ascDeg: 0,
+      mcDeg: 270,
+      cusps: null,
+      effectiveHouseSystem: "magi",
+      ascItem: null,
+      mcItem: null,
+      houses: []
+    };
+  }
+
   const sunLon = bodies.sun ? bodies.sun.lon : 0;
 
   if (timeUnknown) {
-    // Solar Whole-Sign fallback: 0 deg of Sun's sign anchors the 1st Solar House
     const sunSignIdx = signIndexFromLon(sunLon);
     const solarStart = sunSignIdx * 30;
     const cusps = Array.from({ length: 12 }, (_, i) => normalizeDeg(solarStart + i * 30));
-    const ascItem = buildAngleItem("asc", "Solar Horizon", "Chart Start", "SOL", solarStart, 1, "Birth time omitted: wheel anchored at 0\u00B0 of your Sun sign (Solar Whole-Sign).", true);
-    const mcItem = buildAngleItem("mc", "Solar Zenith", "Vocation Axis", "ZEN", normalizeDeg(solarStart + 270), 10, "Birth time omitted: 10th Solar House zenith.", true);
+    const ascItem = buildAngleItem("asc", "Solar Horizon", "Chart Start", "SOL", solarStart, 1, "Birth time omitted: wheel anchored at the start of your Sun sign.", true);
+    const mcItem = buildAngleItem("mc", "Solar Zenith", "Public Work Axis", "ZEN", normalizeDeg(solarStart + 270), 10, "Birth time omitted: tenth solar sign from your Sun.", true);
     const houses = buildHouseObjects(cusps, bodies);
     return {
       ascDeg: solarStart,
@@ -56,10 +70,8 @@ export function computeAnglesAndHouses(Astronomy, utcDate, {
   const eps = epsDeg * DEG2RAD;
   const phi = Math.max(-89.5, Math.min(89.5, latDeg)) * DEG2RAD;
 
-  // Exact Midheaven (upper meridian intersection with ecliptic)
   const mcDeg = normalizeDeg(Math.atan2(Math.sin(theta), Math.cos(theta) * Math.cos(eps)) * RAD2DEG);
 
-  // Exact Eastern Ascendant (verified sin(H) < 0 across all latitudes including polar circles)
   let ascDeg = normalizeDeg(
     Math.atan2(
       Math.cos(theta),
@@ -70,14 +82,14 @@ export function computeAnglesAndHouses(Astronomy, utcDate, {
     ascDeg = normalizeDeg(ascDeg + 180);
   }
 
-  let effectiveHouseSystem = houseSystem;
+  let effectiveHouseSystem = houseSystem === "whole-sign" ? "whole-sign" : "placidus";
   let cusps;
-  if (houseSystem === "placidus" && Math.abs(latDeg) < 66.0) {
+  if (effectiveHouseSystem === "placidus" && Math.abs(latDeg) < 66.0) {
     cusps = computePlacidusCusps(ramcDeg, epsDeg, latDeg, ascDeg, mcDeg);
     if (!cusps) {
       effectiveHouseSystem = "whole-sign";
     }
-  } else if (houseSystem === "placidus") {
+  } else if (effectiveHouseSystem === "placidus") {
     effectiveHouseSystem = "whole-sign";
   }
 
@@ -97,17 +109,17 @@ export function computeAnglesAndHouses(Astronomy, utcDate, {
     "AC",
     ascDeg,
     ascHouse,
-    "How people experience your presence the moment you walk into a room.",
+    "How people read your presence the moment you walk into a room.",
     false
   );
   const mcItem = buildAngleItem(
     "mc",
     "Midheaven (MC)",
-    "Vocation Peak",
+    "Public Work",
     "MC",
     mcDeg,
     mcHouse,
-    "The highest meridian of the chart: public work, reputation, and long-term craft.",
+    "The public meridian of your chart, tied to reputation and long-term vocation.",
     false
   );
 
@@ -132,6 +144,8 @@ function buildAngleItem(id, name, shortRole, glyph, lon, house, roleHint, isSola
     shortRole,
     glyph,
     lon: Number(lon.toFixed(4)),
+    dec: null,
+    decLabel: "",
     house,
     rx: false,
     signIndex: sIdx,
@@ -139,12 +153,11 @@ function buildAngleItem(id, name, shortRole, glyph, lon, house, roleHint, isSola
     signLabel: isSolarFallback ? `${signObj.name} (Solar Sign)` : formatLon(lon),
     element: signObj.el,
     modality: signObj.mod,
-    dignity: id === "asc" ? "Eastern Horizon" : "Meridian Zenith",
+    dignity: id === "asc" ? "Eastern Horizon" : "Southern Meridian",
     roleHint
   };
 }
 
-// Iterative Placidus semi-arc trisection for cusps 11, 12, 2, 3
 function computePlacidusCusps(ramcDeg, epsDeg, latDeg, ascDeg, mcDeg) {
   const eps = epsDeg * DEG2RAD;
   const tanPhi = Math.tan(latDeg * DEG2RAD);
@@ -176,29 +189,24 @@ function computeVerifiedPlacidusArray(ramcDeg, eps, tanPhi, ascDeg, mcDeg) {
   }
 
   const c10 = mcDeg;
-  const c11 = iterateHouse((dsa) => dsa / 3, normalizeDeg(mcDeg + 30));
-  const c12 = iterateHouse((dsa) => (2 * dsa) / 3, normalizeDeg(mcDeg + 60));
+  const c11 = iterateHouse(dsa => dsa / 3, normalizeDeg(mcDeg + 30));
+  const c12 = iterateHouse(dsa => (2 * dsa) / 3, normalizeDeg(mcDeg + 60));
   const c1 = ascDeg;
   const c2 = iterateHouse((_dsa, nsa) => 180 - (2 * nsa) / 3, normalizeDeg(ascDeg + 30));
   const c3 = iterateHouse((_dsa, nsa) => 180 - nsa / 3, normalizeDeg(ascDeg + 60));
   if ([c11, c12, c2, c3].some(v => v === null)) return null;
 
   const cusps = [
-    c1,
-    c2,
-    c3,
+    c1, c2, c3,
     normalizeDeg(c10 + 180),
     normalizeDeg(c11 + 180),
     normalizeDeg(c12 + 180),
     normalizeDeg(c1 + 180),
     normalizeDeg(c2 + 180),
     normalizeDeg(c3 + 180),
-    c10,
-    c11,
-    c12
+    c10, c11, c12
   ];
 
-  // Verify strictly monotonic counter-clockwise progression (each span in 5..175 deg)
   for (let i = 0; i < 12; i++) {
     const span = normalizeDeg(cusps[(i + 1) % 12] - cusps[i]);
     if (span < 3 || span > 177) return null;
@@ -207,6 +215,7 @@ function computeVerifiedPlacidusArray(ramcDeg, eps, tanPhi, ascDeg, mcDeg) {
 }
 
 export function findHouseForLon(lon, cusps) {
+  if (!Array.isArray(cusps) || cusps.length < 12) return null;
   const target = normalizeDeg(lon);
   for (let i = 0; i < 12; i++) {
     const start = cusps[i];
@@ -235,13 +244,14 @@ function buildHouseObjects(cusps, bodies) {
     const cuspLon = cusps[idx];
     const sIdx = signIndexFromLon(cuspLon);
     const signObj = SIGNS[sIdx];
-    const isWhole = Math.abs((cuspLon % 30)) < 0.02 || Math.abs((cuspLon % 30) - 30) < 0.02;
+    const isWhole = Math.abs(cuspLon % 30) < 0.02 || Math.abs((cuspLon % 30) - 30) < 0.02;
     return {
       num: meta.num,
       id: `house-${meta.num}`,
       kind: "house",
       name: `${meta.num}${ordinalSuffix(meta.num)} House`,
       shortLabel: meta.shortLabel,
+      directPhrase: meta.directPhrase,
       title: meta.title,
       cuspLon: Number(cuspLon.toFixed(4)),
       cuspSignIndex: sIdx,

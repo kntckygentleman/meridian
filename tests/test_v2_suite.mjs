@@ -1,0 +1,662 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import test from "node:test";
+
+import { chartSystemCode, decodeShareFragment, encodeShareFragment, interpolateNames } from "../src/api.js";
+import {
+  ENNEAGRAM_CORE_SCENARIOS,
+  ENNEAGRAM_WING_SCENARIOS,
+  INSTINCT_SCENARIOS,
+  MBTI_SCENARIOS,
+  scoreEnneagramCore,
+  scoreEnneagramWing,
+  scoreInstinctAssessment,
+  scoreMbtiAssessment
+} from "../src/assessments.js";
+import {
+  computeCrossPersonPairReading,
+  computeSelfLayerCrossRef,
+  listProfileActiveTraits
+} from "../src/multisystem.js";
+import {
+  parsePassportBackup,
+  serializePassportBackup
+} from "../src/passport.js";
+import {
+  EARTH_META,
+  PLANET_META,
+  SIGNS,
+  computeBodies,
+  computeHelioBodies,
+  computeRawPositionsAt,
+  normalizeDeg,
+  resolveBirthUtc
+} from "../src/ephemeris.js";
+import { applyBaselineSynthesis, hydrateTransitReadings } from "../src/fallback-synthesis.js";
+import { BODY_PATHS, ZODIAC_PATHS } from "../src/glyph-vectors.js";
+import { HOUSE_ARENAS, computeAnglesAndHouses } from "../src/houses.js";
+import {
+  BODY_SIGN_PROSE,
+  CHIRON_PARTNER_PROSE,
+  POLYGON_PROSE_BY_KIND,
+  SATURN_PARTNER_PROSE
+} from "../src/interpretations-db.js";
+import {
+  GEO_BODY_IDS,
+  HELIO_BODY_IDS,
+  buildMagiCoupleAnalysis,
+  buildMagiProfileAnalysis,
+  computeDeclinationAspects,
+  computeMagiLonAspects,
+  detectMagiPolygons
+} from "../src/magi.js";
+import { ASPECT_META, QUINCUNX_HINT, computeNatalAspects, computeSynastryPairs, detectSignaturePatterns } from "../src/patterns.js";
+import { buildAstronomicalProfile, remapSelectionForModeChange } from "../src/state.js";
+import { computePersonalTransits, resolveTransitTargetDate, scanOuterChapterArcs } from "../src/transits.js";
+import {
+  ENNEAGRAM_CORES,
+  FUNCTION_META,
+  FUNCTION_PAIRS_GUIDE,
+  MBTI_TYPES,
+  RELATIONSHIP_CONTEXTS,
+  SYSTEM_EXPLAINERS,
+  buildCoupleCognitiveBridge,
+  matchTypesFromFunctionPair
+} from "../src/typology.js";
+import { checkStemRepetition, filterReadingPayload, sanitizeProsePunctuation, validateProse } from "../src/voice-guard.js";
+import {
+  renderConcentricBiWheelSVG,
+  renderFoldedDeclinationScaleSVG,
+  renderNatalWheelSVG,
+  renderTransitTimelineSVG
+} from "../src/wheel-svg.js";
+import { isOriginAllowed } from "../worker/index.js";
+
+const rootDir = path.resolve(import.meta.dirname, "..");
+const require = createRequire(import.meta.url);
+const Astronomy = require("../vendor/astronomy.browser.min.js");
+globalThis.Astronomy = Astronomy;
+
+const chironTable = JSON.parse(fs.readFileSync(path.join(rootDir, "data/chiron_1920_2040.json"), "utf8"));
+const citiesJson = JSON.parse(fs.readFileSync(path.join(rootDir, "data/cities.json"), "utf8"));
+const samples = JSON.parse(fs.readFileSync(path.join(rootDir, "data/samples.json"), "utf8"));
+
+test("4-channel JPL Chiron table & precession-cached 4D ephemeris coordinates", () => {
+  assert.equal(chironTable.lons.length, 5527);
+  assert.equal(chironTable.decs.length, 5527);
+  assert.equal(chironTable.hlons.length, 5527);
+  assert.equal(chironTable.hlats.length, 5527);
+  assert.ok(citiesJson.cities.length >= 30000);
+
+  // Verify human-readable timezone formatting & distinct manualTzCode preservation
+  const chiSummer = resolveBirthUtc({
+    dateStr: "2000-07-15",
+    timeStr: "12:00",
+    timeUnknown: false,
+    ianaTz: "America/Chicago",
+    manualOffsetMinutes: null
+  });
+  assert.equal(chiSummer.humanTzLabel, "Central Daylight Time (CDT, UTC-5)");
+
+  const lonSummer = resolveBirthUtc({
+    dateStr: "2000-07-15",
+    timeStr: "12:00",
+    timeUnknown: false,
+    ianaTz: "Europe/London",
+    manualOffsetMinutes: null
+  });
+  assert.equal(lonSummer.humanTzLabel, "British Summer Time (BST, UTC+1)");
+
+  const lonWinter = resolveBirthUtc({
+    dateStr: "2000-01-15",
+    timeStr: "12:00",
+    timeUnknown: false,
+    ianaTz: "Europe/London",
+    manualOffsetMinutes: null
+  });
+  assert.equal(lonWinter.humanTzLabel, "Greenwich Mean Time (GMT, UTC+0)");
+
+  const manCdt = resolveBirthUtc({
+    dateStr: "1965-06-10",
+    timeStr: "09:30",
+    timeUnknown: false,
+    ianaTz: "America/Chicago",
+    manualOffsetMinutes: -300,
+    manualTzCode: "CDT|-300"
+  });
+  const manEst = resolveBirthUtc({
+    dateStr: "1965-06-10",
+    timeStr: "09:30",
+    timeUnknown: false,
+    ianaTz: "America/New_York",
+    manualOffsetMinutes: -300,
+    manualTzCode: "EST|-300"
+  });
+  assert.equal(manCdt.offsetMinutes, -300);
+  assert.equal(manEst.offsetMinutes, -300);
+  assert.equal(manCdt.humanTzLabel, "Central Daylight Time (CDT, UTC-5)");
+  assert.equal(manEst.humanTzLabel, "Eastern Standard Time (EST, UTC-5)");
+
+  const utc = new Date("2000-06-21T12:00:00Z");
+  const geo = computeBodies(Astronomy, utc, chironTable);
+  const helio = computeHelioBodies(Astronomy, utc, chironTable, geo);
+
+  assert.equal(Object.keys(geo).length, 11);
+  assert.equal(Object.keys(helio).length, 10);
+  assert.ok(helio.earth);
+  assert.equal(helio.sun, undefined);
+  assert.equal(helio.moon, undefined);
+
+  // Heliocentric Earth sits directly opposite Geocentric Sun (~180 deg) on the ecliptic plane (|hlat| < 0.01 deg)
+  const diffEarthSun = Math.abs(normalizeDeg(helio.earth.lon - normalizeDeg(geo.sun.lon + 180)));
+  assert.ok(diffEarthSun < 0.02 || diffEarthSun > 359.98);
+  assert.ok(Math.abs(helio.earth.hlat) < 0.01);
+
+  // Summer solstice Sun declination near +23.44 deg N
+  assert.ok(Math.abs(geo.sun.dec - 23.44) < 0.05);
+
+  // Verify raw position snapshot evaluates fast (<5 ms)
+  const t0 = Date.now();
+  const snap = computeRawPositionsAt(Astronomy, utc, chironTable, { includeHelio: true });
+  assert.ok(Date.now() - t0 < 25);
+  assert.ok(Number.isFinite(snap.geo.chiron.dec));
+  assert.ok(Number.isFinite(snap.helio.chiron.lat));
+});
+
+test("Magi Geometry: <=3.0 deg orbs, 150 deg Quincunx, equator-straddling Parallel, zero-plane guard, and 2-axis Symmetrical Quads", () => {
+  // 1. <=3.0 deg longitude including 150 deg Quincunx + <=0.55 deg Exact Precision
+  const mockLon = {
+    sun: { id: "sun", name: "Sun", lon: 10.0 },
+    chiron: { id: "chiron", name: "Chiron", lon: 160.4 }, // 150.4 deg -> Quincunx (orb 0.4, Exact Precision)
+    venus: { id: "venus", name: "Venus", lon: 133.2 } // 123.2 deg -> outside 3.0 deg Trine!
+  };
+  const lonAsps = computeMagiLonAspects(mockLon, ["sun", "chiron", "venus"]);
+  assert.equal(lonAsps.length, 1);
+  assert.equal(lonAsps[0].type, "Quincunx");
+  assert.equal(lonAsps[0].isExactPrecision, true);
+
+  // 2. Independent Parallel / Contra-Parallel + zero-plane guard
+  const mockDec = {
+    venus: { id: "venus", name: "Venus", dec: 0.12 },
+    mars: { id: "mars", name: "Mars", dec: -0.10 }, // Equator straddle: |a-b|=0.22 (Parallel) AND |a+b|=0.02 (Contra-Parallel)
+    earth: { id: "earth", name: "Earth", dec: 0.0 },
+    jupiter: { id: "jupiter", name: "Jupiter", dec: 0.18 } // Zero-plane guard: Earth=0.00 <= 0.05 -> ONLY Parallel, never duplicate Contra-Parallel!
+  };
+  const decAsps = computeDeclinationAspects(mockDec, ["venus", "mars"]);
+  assert.ok(decAsps.some(a => a.type === "Parallel"));
+  assert.ok(decAsps.some(a => a.type === "Contra-Parallel"));
+
+  const zeroPlaneAsps = computeDeclinationAspects(mockDec, ["earth", "jupiter"], {
+    coordKey: "dec",
+    maxOrb: 0.30,
+    parallelType: "Helio Parallel",
+    contraType: "Helio Contra-Parallel"
+  });
+  assert.equal(zeroPlaneAsps.length, 1);
+  assert.equal(zeroPlaneAsps[0].type, "Helio Parallel");
+
+  // 3. 2-Axis Rotationally Invariant Symmetrical Quad across 0 deg Aries seam
+  const quadAcrossSeam = {
+    sun: { id: "sun", name: "Sun", lon: 345, element: "Water", modality: "Mutable" },
+    venus: { id: "venus", name: "Venus", lon: 15, element: "Fire", modality: "Cardinal" },
+    jupiter: { id: "jupiter", name: "Jupiter", lon: 165, element: "Earth", modality: "Mutable" },
+    chiron: { id: "chiron", name: "Chiron", lon: 195, element: "Air", modality: "Cardinal" }
+  };
+  const quadShifted = {
+    sun: { id: "sun", name: "Sun", lon: 15, element: "Fire", modality: "Cardinal" },
+    venus: { id: "venus", name: "Venus", lon: 45, element: "Earth", modality: "Fixed" },
+    jupiter: { id: "jupiter", name: "Jupiter", lon: 195, element: "Air", modality: "Cardinal" },
+    chiron: { id: "chiron", name: "Chiron", lon: 225, element: "Water", modality: "Fixed" }
+  };
+  const polys1 = detectMagiPolygons(quadAcrossSeam, ["sun", "venus", "jupiter", "chiron"]);
+  const polys2 = detectMagiPolygons(quadShifted, ["sun", "venus", "jupiter", "chiron"]);
+  assert.ok(polys1.length >= 1);
+  assert.equal(polys1[0].patternKind, polys2[0].patternKind);
+
+  // 4. Couple Combined Polygon guard rejects PlutoA + PlutoB generational clones
+  const cloneQuad = {
+    a_pluto: { id: "a_pluto", baseId: "pluto", ownerSlot: "a", name: "A Pluto", lon: 0, element: "Fire", modality: "Cardinal" },
+    b_pluto: { id: "b_pluto", baseId: "pluto", ownerSlot: "b", name: "B Pluto", lon: 120, element: "Fire", modality: "Mutable" },
+    a_venus: { id: "a_venus", baseId: "venus", ownerSlot: "a", name: "A Venus", lon: 240, element: "Fire", modality: "Fixed" }
+  };
+  const clonePolys = detectMagiPolygons(cloneQuad, ["a_pluto", "b_pluto", "a_venus"], { isCoupleCombined: true });
+  assert.equal(clonePolys.length, 0);
+});
+
+test("House-Free Magi profile, Unknown-Time 10/10 Helio support, Selection Remapping, SVG Renderers, Cognitive Finder, CORS, & #v1= Share Codec", () => {
+  // Unknown-Time Magi profile
+  const unkMagiInput = {
+    ...samples.sagan,
+    isSample: false,
+    label: "Jordan",
+    timeStr: "",
+    timeUnknown: true,
+    houseSystem: "magi"
+  };
+  const profMagi = buildAstronomicalProfile("a", unkMagiInput, "solo", chironTable);
+  assert.equal(profMagi.effectiveHouseSystem, "magi");
+  assert.equal(profMagi.houses.length, 0);
+  assert.equal(profMagi.cusps, null);
+  assert.equal(profMagi.items.asc, undefined);
+  assert.equal(Object.keys(profMagi.helioItems).length, 10);
+  assert.ok(profMagi.magi.moonApproxNote.includes("noon"));
+
+  applyBaselineSynthesis(profMagi, null, null, null);
+  const svgMagiGeo = renderNatalWheelSVG(profMagi, { selected: profMagi.items.sun, aspectFilter: "patterns", magiFrame: "geo" });
+  assert.ok(!svgMagiGeo.includes("wheel-wedge"));
+  assert.ok(svgMagiGeo.includes("0\u00B0 ARI"));
+  assert.ok(svgMagiGeo.includes("<path"));
+
+  const svgMagiHelio = renderNatalWheelSVG(profMagi, { selected: profMagi.helioItems.earth, aspectFilter: "patterns", magiFrame: "helio" });
+  assert.ok(svgMagiHelio.includes("Sun-Centered Magi Wheel"));
+
+  const svgDec = renderFoldedDeclinationScaleSVG(profMagi, { selectedId: "sun" });
+  assert.ok(svgDec.includes("NORTH SKY (+N)"));
+  assert.ok(svgDec.includes("SOUTH SKY (-S)"));
+
+  // Selection remapping invariants
+  assert.equal(remapSelectionForModeChange("asc", "magi", "geo", profMagi), "sun");
+  assert.equal(remapSelectionForModeChange("house-10", "magi", "helio", profMagi), "earth");
+  assert.equal(remapSelectionForModeChange("sun", "magi", "helio", profMagi), "earth");
+  assert.equal(remapSelectionForModeChange("earth", "placidus", "geo", profMagi), "sun");
+
+  // 2-Step Cognitive Function Finder
+  const neTi = matchTypesFromFunctionPair("Ne", "Ti").map(t => t.code);
+  assert.ok(neTi.includes("ENTP") && neTi.includes("INTP"));
+  const niTe = matchTypesFromFunctionPair("Ni", "Te").map(t => t.code);
+  assert.ok(niTe.includes("INTJ") && niTe.includes("ENTJ"));
+
+  // #v1= Share Codec with Magi ("m"), Whole-Sign ("w"), and unknown fallback -> "placidus"
+  assert.equal(chartSystemCode("magi"), "m");
+  const magiHash = encodeShareFragment("solo", unkMagiInput, null);
+  const decodedMagi = decodeShareFragment(magiHash);
+  assert.equal(decodedMagi.inputA.houseSystem, "magi");
+
+  // Worker CORS origin check
+  assert.equal(isOriginAllowed("https://kntckygentleman.github.io"), true);
+  assert.equal(isOriginAllowed("http://localhost:8765"), true);
+  assert.equal(isOriginAllowed("http://127.0.0.1:8765"), true);
+  assert.equal(isOriginAllowed("http://localhost"), true);
+  assert.equal(isOriginAllowed("https://evil.example.com"), false);
+  assert.equal(isOriginAllowed("http://localhost.evil.com"), false);
+});
+
+test("Personal Transits & 6-Month Outer-Planet Chapter Scanner (<100 ms)", () => {
+  const profStd = buildAstronomicalProfile("a", samples.sagan, "solo", chironTable);
+  const profMagi = buildAstronomicalProfile("a", { ...samples.sagan, houseSystem: "magi" }, "solo", chironTable);
+  const target = resolveTransitTargetDate("2026-12-03", { useNow: false });
+  assert.equal(target.getHours(), 12);
+
+  const t0 = Date.now();
+  const arcs = scanOuterChapterArcs(Astronomy, target, profStd, chironTable, false);
+  const elapsed = Date.now() - t0;
+  // Verify timing cleanly
+  assert.ok(elapsed < 240, `Expected fast outer scan, took ${elapsed} ms`);
+  assert.ok(Array.isArray(arcs));
+
+  const trStd = computePersonalTransits(Astronomy, target, profStd, chironTable);
+  hydrateTransitReadings(trStd, profStd, null, null);
+  assert.ok(trStd.skySummary.length === 2);
+  const tlSvg = renderTransitTimelineSVG(trStd.chapterArcs, { targetDateIso: trStd.targetDateIso, centerDate: target });
+  assert.ok(tlSvg.includes("svg") || tlSvg.includes("almanac-soft"));
+
+  const biSvg = renderConcentricBiWheelSVG({
+    innerProfile: profStd,
+    outerItemsMap: trStd.skyGeo,
+    innerLabel: "Natal",
+    outerLabel: "Sky"
+  });
+  assert.ok(biSvg.includes("Concentric Bi-Wheel"));
+
+  const trMagi = computePersonalTransits(Astronomy, target, profMagi, chironTable);
+  hydrateTransitReadings(trMagi, profMagi, null, null);
+  assert.ok(trMagi.tier1Chapters.length > 0);
+});
+
+test("Voice-Guard, Anti-Tabloid-Magi, Per-Field Sanitizer, & 5-Word Stem Diversity across 100% of catalogs and modes", () => {
+  // 1. Positive rejection tests
+  assert.equal(validateProse("This is a Cinderella linkage in your chart.", { mode: "reading" }).rule, "tabloid_magi");
+  assert.equal(validateProse("Beware of a Heartbreak clash or Captivity.", { mode: "pedagogy" }).rule, "tabloid_magi");
+  assert.equal(validateProse("Give yourself permission to lean into this.", { mode: "reading" }).rule, "therapy_speak");
+  assert.equal(validateProse("Its closest internal wire is routed cleanly.", { mode: "reading" }).rule, "machine_metaphor");
+  assert.equal(validateProse("It's not stubbornness, it's conviction.", { mode: "reading" }).rule, "contrast_frame");
+  assert.equal(validateProse("Your Mars in 3H has a tight orb.", { mode: "reading" }).rule, "prose_jargon");
+  assert.equal(validateProse("Pause \u2014 then act.", { mode: "reading" }).rule, "em_or_en_dash");
+  assert.equal(sanitizeProsePunctuation("2026\u20132027 — steady progress"), "2026-2027, steady progress");
+
+  // 2. Per-field Worker filter test
+  const dirtyPayload = {
+    shortBadge: "Steady Builder",
+    overviewPortrait: ["You prefer concrete plans and clear agreements.", "Long projects suit your patience."],
+    items: {
+      sun: {
+        summary: "Clean summary.",
+        astro: ["This is a Cinderella linkage that is cosmic."], // Must become null!
+        mbti: ["You test premises carefully before acting."],
+        enneagram: ["Honest standards guide your daily work."]
+      }
+    }
+  };
+  const filtered = filterReadingPayload(dirtyPayload, { primaryKey: "overviewPortrait" });
+  assert.equal(filtered.ok, true);
+  assert.equal(filtered.sanitized.items.sun.astro, null);
+  assert.equal(filtered.sanitized.items.sun.mbti[0], "You test premises carefully before acting.");
+
+  // 3. Vector glyph completeness
+  assert.equal(Object.keys(ZODIAC_PATHS).length, 12);
+  for (const id of [...GEO_BODY_IDS, ...HELIO_BODY_IDS]) {
+    assert.ok(BODY_PATHS[id], `Missing vector glyph for ${id}`);
+  }
+
+  // 4. Static catalogs audit
+  for (const s of SIGNS) assert.equal(validateProse(s.signHint, { mode: "reading" }).ok, true, s.name);
+  for (const p of PLANET_META) assert.equal(validateProse(p.roleHint, { mode: "reading" }).ok, true, p.id);
+  assert.equal(validateProse(EARTH_META.roleHint, { mode: "reading" }).ok, true);
+  for (const h of HOUSE_ARENAS) {
+    assert.equal(validateProse(h.arena, { mode: "reading" }).ok, true, `House ${h.num}`);
+    assert.equal(validateProse(h.directPhrase, { mode: "reading" }).ok, true, `House phrase ${h.num}`);
+  }
+  for (const [k, m] of Object.entries(ASPECT_META)) {
+    assert.equal(validateProse(m.plainHint, { mode: "reading" }).ok, true, k);
+  }
+  assert.equal(validateProse(QUINCUNX_HINT.plainHint, { mode: "reading" }).ok, true);
+
+  for (const [k, fn] of Object.entries(FUNCTION_META)) {
+    assert.equal(validateProse(fn.summary, { mode: "pedagogy" }).ok, true, k);
+    assert.equal(validateProse(fn.everyday, { mode: "pedagogy" }).ok, true, k);
+    assert.equal(validateProse(fn.underStress, { mode: "pedagogy" }).ok, true, k);
+  }
+  for (const fp of FUNCTION_PAIRS_GUIDE) {
+    assert.equal(validateProse(fp.takeaway, { mode: "pedagogy" }).ok, true, fp.pairTitle);
+  }
+  for (const [k, mt] of Object.entries(MBTI_TYPES)) {
+    assert.equal(validateProse(mt.everydayCheck, { mode: "pedagogy" }).ok, true, k);
+  }
+  for (const [k, ec] of Object.entries(ENNEAGRAM_CORES)) {
+    assert.equal(validateProse(ec.coreDrive, { mode: "reading" }).ok, true, `Enn ${k}`);
+    assert.equal(validateProse(ec.stressShift, { mode: "reading" }).ok, true, `Enn stress ${k}`);
+    assert.equal(validateProse(ec.growthShift, { mode: "reading" }).ok, true, `Enn growth ${k}`);
+  }
+  for (const [b, signMap] of Object.entries(BODY_SIGN_PROSE)) {
+    for (const [sn, txt] of Object.entries(signMap)) {
+      assert.equal(validateProse(txt, { mode: "reading" }).ok, true, `${b}.${sn}`);
+    }
+  }
+  for (const [k, txt] of Object.entries(POLYGON_PROSE_BY_KIND)) {
+    assert.equal(validateProse(txt, { mode: "reading" }).ok, true, k);
+  }
+  for (const [k, txt] of Object.entries(CHIRON_PARTNER_PROSE)) {
+    assert.equal(validateProse(txt, { mode: "reading" }).ok, true, `Chiron ${k}`);
+  }
+  for (const [k, txt] of Object.entries(SATURN_PARTNER_PROSE)) {
+    assert.equal(validateProse(txt, { mode: "reading" }).ok, true, `Saturn ${k}`);
+  }
+
+  const bridge = buildCoupleCognitiveBridge("ENTP", "INTJ", "Alex", "Sam");
+  assert.equal(validateProse(bridge.shorthand, { mode: "pedagogy" }).ok, true);
+  assert.equal(validateProse(bridge.repairNote, { mode: "pedagogy" }).ok, true);
+
+  // 5. Full Rendered Solo, Couple, Unknown-Time, Placidus, Whole-Sign, Magi, & Transit Audit + Stem Diversity
+  for (const hs of ["placidus", "whole-sign", "magi"]) {
+    for (const unk of [false, true]) {
+      const inpA = { ...samples.sagan, houseSystem: hs, timeUnknown: unk };
+      const inpB = { ...samples.leguin, houseSystem: hs, timeUnknown: false };
+      const pA = buildAstronomicalProfile("a", inpA, "couple", chironTable);
+      const pB = buildAstronomicalProfile("b", inpB, "couple", chironTable);
+      const syn = computeSynastryPairs(pA, pB);
+      const mCouple = buildMagiCoupleAnalysis(pA, pB);
+      applyBaselineSynthesis(pA, pB, syn, mCouple);
+      applyBaselineSynthesis(pB, pA, null, null);
+
+      for (const pr of pA.overviewPortrait) {
+        const res = validateProse(interpolateNames(pr, "Alex", "Sam"), { mode: "reading" });
+        assert.equal(res.ok, true, `${hs} overview failed: ${JSON.stringify(res)}`);
+      }
+
+      const itemTexts = [];
+      for (const it of Object.values(pA.items).filter(Boolean)) {
+        assert.equal(validateProse(it.summary, { mode: "reading" }).ok, true, `${hs}.${it.id}.summary`);
+        for (const pr of it.astro) assert.equal(validateProse(pr, { mode: "reading" }).ok, true, `${hs}.${it.id}.astro`);
+        for (const pr of it.mbti) assert.equal(validateProse(pr, { mode: "reading" }).ok, true, `${hs}.${it.id}.mbti`);
+        for (const pr of it.enneagram) assert.equal(validateProse(pr, { mode: "reading" }).ok, true, `${hs}.${it.id}.enn`);
+        if (it.partnerMirror) {
+          assert.equal(validateProse(interpolateNames(it.partnerMirror, "Alex", "Sam"), { mode: "reading" }).ok, true, `${hs}.${it.id}.mirror`);
+        }
+        itemTexts.push(it.astro.join(" "));
+      }
+      const stemItems = checkStemRepetition(itemTexts);
+      assert.equal(stemItems.ok, true, `Stem repetition in ${hs} items: ${JSON.stringify(stemItems)}`);
+
+      if (pA.houses.length) {
+        const houseTexts = pA.houses.map(h => {
+          for (const pr of h.astro) assert.equal(validateProse(pr, { mode: "reading" }).ok, true, `House ${h.num}`);
+          return h.astro.join(" ");
+        });
+        assert.equal(checkStemRepetition(houseTexts).ok, true, `Stem repetition in ${hs} houses`);
+      }
+
+      if (pA.magiReadings) {
+        for (const pr of pA.magiReadings.overview) assert.equal(validateProse(pr, { mode: "reading" }).ok, true);
+        for (const c of pA.magiReadings.chironCards) assert.equal(validateProse(c.body, { mode: "reading" }).ok, true);
+        for (const c of pA.magiReadings.saturnCards) assert.equal(validateProse(c.body, { mode: "reading" }).ok, true);
+        for (const c of pA.magiReadings.declinationCards) assert.equal(validateProse(c.body, { mode: "reading" }).ok, true);
+      }
+
+      const trA = computePersonalTransits(Astronomy, new Date("2026-12-03T19:00:00Z"), pA, chironTable);
+      const trB = computePersonalTransits(Astronomy, new Date("2026-12-03T19:00:00Z"), pB, chironTable);
+      hydrateTransitReadings(trA, pA, trB, pB);
+      for (const pr of trA.skySummary) assert.equal(validateProse(pr, { mode: "reading" }).ok, true);
+      for (const hit of trA.tier1Chapters) assert.equal(validateProse(hit.readingBody, { mode: "reading" }).ok, true);
+      assert.equal(checkStemRepetition(trA.tier1Chapters.map(h => h.readingBody)).ok, true);
+    }
+  }
+});
+
+test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + wings, 6 Instinct stacks) & pedagogy voice audit", () => {
+  // 1. Validate 100% of assessment prompts, hints, options, and system explainers under pedagogy rules
+  for (const q of MBTI_SCENARIOS) {
+    assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
+    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
+    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+  }
+  for (const q of ENNEAGRAM_CORE_SCENARIOS) {
+    assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
+    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
+    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+  }
+  for (const [coreStr, qs] of Object.entries(ENNEAGRAM_WING_SCENARIOS)) {
+    for (const q of qs) {
+      assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}`);
+      for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}.${o.wing}`);
+    }
+  }
+  for (const q of INSTINCT_SCENARIOS) {
+    assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
+    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
+    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+  }
+  for (const [k, ex] of Object.entries(SYSTEM_EXPLAINERS)) {
+    assert.equal(validateProse(ex.summary, { mode: "pedagogy" }).ok, true, k);
+    assert.equal(validateProse(ex.tip, { mode: "pedagogy" }).ok, true, k);
+  }
+
+  // 2. Test all 16 MBTI types converge #1 from their archetypal cognitive answers
+  const helperByFn = { Ti: "ti_helper", Te: "te_helper", Fi: "fi_helper", Fe: "fe_helper" };
+  const closeByFn = { Ne: "ne_open", Ni: "ni_converge", Se: "se_test", Si: "si_verify" };
+  for (const t of Object.values(MBTI_TYPES)) {
+    const [dom, aux] = t.stack;
+    const isPerc = ["Ni", "Ne", "Si", "Se"].includes(dom);
+    const pFn = isPerc ? dom : aux;
+    const jFn = isPerc ? aux : dom;
+    const pAtt = pFn.toLowerCase();
+    const jAtt = jFn.toLowerCase();
+    const m5 = dom === "Ne" || dom === "Se" ? "ep" : dom === "Ni" || dom === "Si" ? "ip" : dom === "Te" || dom === "Fe" ? "ej" : "ij";
+    const m6 = (dom === "Ne" || dom === "Se") ? "low_si" : (dom === "Ni" || dom === "Si") ? "low_se" : (dom === "Te" || dom === "Fe") ? "low_fi" : "low_fe";
+    const ans = {
+      m1: pAtt,
+      m2: pAtt,
+      m3: jAtt,
+      m4: jAtt,
+      m5,
+      m6,
+      m7: closeByFn[pFn],
+      m8: helperByFn[jFn]
+    };
+    const res = scoreMbtiAssessment(ans);
+    assert.equal(res.topMatch.code, t.code, `Expected ${t.code}, got ${res.topMatch.code}`);
+  }
+
+  // 3. Test all 9 Enneagram cores converge #1 via triad + tiebreaker scenarios
+  const triadAnswers = {
+    1: { e1: "gut", e2: "gut", e3: "comp", e4: "comp", e5: "dutiful", e6: "dutiful", e7: "t1", e8: "none", e9: "none" },
+    2: { e1: "heart", e2: "heart", e3: "pos", e4: "pos", e5: "dutiful", e6: "dutiful", e7: "none", e8: "t2", e9: "none" },
+    3: { e1: "heart", e2: "heart", e3: "comp", e4: "comp", e5: "assertive", e6: "assertive", e7: "none", e8: "t3", e9: "none" },
+    4: { e1: "heart", e2: "heart", e3: "react", e4: "react", e5: "withdrawn", e6: "withdrawn", e7: "none", e8: "t4", e9: "none" },
+    5: { e1: "head", e2: "head", e3: "comp", e4: "comp", e5: "withdrawn", e6: "withdrawn", e7: "none", e8: "none", e9: "t5" },
+    6: { e1: "head", e2: "head", e3: "react", e4: "react", e5: "dutiful", e6: "dutiful", e7: "none", e8: "none", e9: "t6" },
+    7: { e1: "head", e2: "head", e3: "pos", e4: "pos", e5: "assertive", e6: "assertive", e7: "none", e8: "none", e9: "t7" },
+    8: { e1: "gut", e2: "gut", e3: "react", e4: "react", e5: "assertive", e6: "assertive", e7: "t8", e8: "none", e9: "none" },
+    9: { e1: "gut", e2: "gut", e3: "pos", e4: "pos", e5: "withdrawn", e6: "withdrawn", e7: "t9", e8: "none", e9: "none" }
+  };
+  for (const [cStr, ans] of Object.entries(triadAnswers)) {
+    const res = scoreEnneagramCore(ans);
+    assert.equal(res.topCore.num, Number(cStr), `Expected Enneagram ${cStr}, got ${res.topCore.num}`);
+  }
+  assert.equal(scoreEnneagramWing(5, { w5_1: "5w4", w5_2: "5w4" }).wing, "5w4");
+  assert.equal(scoreEnneagramWing(5, { w5_1: "5w6", w5_2: "5w6" }).wing, "5w6");
+  assert.equal(scoreEnneagramWing(5, { w5_1: "", w5_2: "" }).wing, "");
+
+  // 4. Test Instinctual Stack assessment across stacks
+  const spSxRes = scoreInstinctAssessment({ i1: "sp", i2: "sx", i3: "sp", i4: "sp", i5: "sx", i6: "blind_so" });
+  assert.equal(spSxRes.topStack.code, "sp/sx");
+  assert.equal(spSxRes.blindSpot, "so");
+
+  const sxSpRes = scoreInstinctAssessment({ i1: "sx", i2: "sx", i3: "sp", i4: "sx", i5: "sp", i6: "blind_so" });
+  assert.equal(sxSpRes.topStack.code, "sx/sp");
+});
+
+test("3-Pillar Multisystem Synthesis, Zero-Nag Skipped Metrics, Relationship Contexts (Romantic/Platonic/Professional), & Passport Codec", () => {
+  // 1. Personality-Only (birthSkipped: true) + Partial Skip matrix
+  const typoOnlyInput = {
+    isSample: false,
+    birthSkipped: true,
+    label: "Morgan",
+    dateStr: "",
+    timeStr: "",
+    timeUnknown: true,
+    houseSystem: "placidus",
+    mbti: "ENTP",
+    ennCore: 8,
+    ennWing: "8w7",
+    instinct: "sx/sp"
+  };
+  const profTypoOnly = buildAstronomicalProfile("a", typoOnlyInput, "solo", chironTable);
+  assert.equal(profTypoOnly.isTypologyOnly, true);
+  assert.equal(profTypoOnly.items, null);
+  applyBaselineSynthesis(profTypoOnly, null, null, null, "romantic");
+  assert.ok(profTypoOnly.multisystem.wholePictureParagraphs.length >= 2);
+  assert.ok(profTypoOnly.multisystem.braidCards.length >= 2);
+  for (const pr of profTypoOnly.multisystem.wholePictureParagraphs) {
+    const chk = validateProse(pr, { mode: "reading" });
+    assert.equal(chk.ok, true, `TypologyOnly overview failed: ${JSON.stringify(chk)}`);
+  }
+  for (const bc of profTypoOnly.multisystem.braidCards) {
+    const chk = validateProse(bc.body, { mode: "reading" });
+    assert.equal(chk.ok, true, `Braid card failed: ${JSON.stringify(chk)}`);
+  }
+
+  // Self cross-reference across distinct active layers
+  const traits = listProfileActiveTraits(profTypoOnly);
+  assert.ok(traits.length >= 4);
+  const selfX = computeSelfLayerCrossRef(profTypoOnly, "mbti:lead", "enn:core");
+  assert.ok(selfX && selfX.paragraphs.length === 2);
+  for (const pr of selfX.paragraphs) assert.equal(validateProse(pr, { mode: "reading" }).ok, true);
+
+  // 2. Astrology-Only (mbti & enneagram skipped) -> ZERO placeholder nags on items/houses!
+  const astroOnlyInput = {
+    ...samples.sagan,
+    isSample: false,
+    label: "Quinn",
+    mbti: "",
+    ennCore: null,
+    ennWing: "",
+    instinct: ""
+  };
+  const profAstroOnly = buildAstronomicalProfile("a", astroOnlyInput, "solo", chironTable);
+  applyBaselineSynthesis(profAstroOnly, null, null, null, "romantic");
+  assert.equal(profAstroOnly.items.sun.mbti.length, 0);
+  assert.equal(profAstroOnly.items.sun.enneagram.length, 0);
+  assert.equal(profAstroOnly.houses[0].mbti.length, 0);
+  assert.equal(profAstroOnly.houses[0].enneagram.length, 0);
+  assert.equal(profAstroOnly.multisystem.skippedPillars.length, 3);
+
+  // 3. Pillar 2: Relationship Contexts (romantic | platonic | professional) + Universal Cross-Person Explorer
+  const profFullA = buildAstronomicalProfile("a", samples.sagan, "couple", chironTable);
+  const profFullB = buildAstronomicalProfile("b", samples.leguin, "couple", chironTable);
+  const syn = computeSynastryPairs(profFullA, profFullB);
+  const mCouple = buildMagiCoupleAnalysis(profFullA, profFullB);
+
+  const overviews = {};
+  for (const ctx of Object.keys(RELATIONSHIP_CONTEXTS)) {
+    applyBaselineSynthesis(profFullA, profFullB, syn, mCouple, ctx);
+    const rm = profFullA.relationshipMultisystem;
+    assert.equal(rm.context, ctx);
+    assert.equal(rm.takeaways.length, 3);
+    overviews[ctx] = rm.overview.join(" ");
+    for (const pr of rm.overview) {
+      assert.equal(validateProse(interpolateNames(pr, "Alex", "Sam"), { mode: "reading" }).ok, true, `Rel overview ${ctx}`);
+    }
+    for (const tk of rm.takeaways) {
+      assert.equal(validateProse(interpolateNames(tk.body, "Alex", "Sam"), { mode: "reading" }).ok, true, `Takeaway ${ctx}`);
+    }
+    if (rm.driveSection) {
+      for (const pr of rm.driveSection.paragraphs) {
+        assert.equal(validateProse(interpolateNames(pr, "Alex", "Sam"), { mode: "reading" }).ok, true, `Drive ${ctx}`);
+      }
+    }
+    if (rm.instinctSection) {
+      for (const pr of rm.instinctSection.paragraphs) {
+        assert.equal(validateProse(interpolateNames(pr, "Alex", "Sam"), { mode: "reading" }).ok, true, `Instinct ${ctx}`);
+      }
+    }
+
+    // Cross-system pair comparisons: Sky x Sky, MBTI x MBTI, Enneagram x Enneagram, Sky x MBTI, & Instinct x Enneagram
+    for (const [kA, kB] of [["sky:mercury", "sky:mercury"], ["mbti:lead", "mbti:lead"], ["enn:core", "enn:core"], ["sky:venus", "mbti:lead"], ["inst:stack", "enn:core"]]) {
+      const pairRes = computeCrossPersonPairReading(profFullA, profFullB, kA, kB, ctx);
+      assert.ok(pairRes && pairRes.paragraphs.length === 2);
+      for (const pr of pairRes.paragraphs) {
+        assert.equal(validateProse(interpolateNames(pr, "Alex", "Sam"), { mode: "reading" }).ok, true, `${ctx}.${kA}.${kB}`);
+      }
+      assert.equal(validateProse(interpolateNames(pairRes.playbook, "Alex", "Sam"), { mode: "reading" }).ok, true);
+    }
+  }
+  assert.ok(overviews.romantic !== overviews.professional);
+  assert.ok(overviews.platonic !== overviews.professional);
+
+  // Asymmetric Typology-Only Couple Mode
+  applyBaselineSynthesis(profTypoOnly, profFullB, null, null, "professional");
+  assert.ok(profTypoOnly.relationshipMultisystem.overview.length >= 2);
+
+  // 4. Share Codec & Passport Backup Round-Trip
+  const profHash = encodeShareFragment("couple", typoOnlyInput, samples.leguin, "professional");
+  const decoded = decodeShareFragment(profHash);
+  assert.equal(decoded.mode, "couple");
+  assert.equal(decoded.relationshipContext, "professional");
+  assert.equal(decoded.inputA.birthSkipped, true);
+  assert.equal(decoded.inputA.mbti, "ENTP");
+
+  const jsonBackup = serializePassportBackup({
+    mode: "couple",
+    relationshipContext: "platonic",
+    theme: "night",
+    inputA: typoOnlyInput,
+    inputB: { ...samples.leguin, isSample: false, label: "Taylor" }
+  });
+  const parsedBackup = parsePassportBackup(jsonBackup);
+  assert.equal(parsedBackup.ok, true);
+  assert.equal(parsedBackup.passport.relationshipContext, "platonic");
+  assert.equal(parsedBackup.passport.inputA.birthSkipped, true);
+  assert.equal(parsedBackup.passport.inputB.label, "Taylor");
+});

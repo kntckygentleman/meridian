@@ -1,226 +1,648 @@
-// Axis-intersection compositional synthesis engine.
-// Provides immediate (<15ms) single-voice readings on initial render and offline mode,
-// and gets smoothly upgraded in place when cached or live Gemini 4 Hydrogen synthesis resolves.
+// Compositional plain-English synthesis engine for Meridian v2.
+// Generates immediate (<15 ms) Natal, Couple, Magi Multi-Dimensional, Cognitive Habit, and Transit prose
+// that passes src/voice-guard.js (mode: "reading") and 5-word stem-diversity gates.
 
 import { SIGNS } from "./ephemeris.js";
 import { ordinalHouse } from "./houses.js";
-import { ASPECT_META } from "./patterns.js";
+import {
+  BODY_SIGN_PROSE,
+  CHIRON_PARTNER_PROSE,
+  POLYGON_PROSE_BY_KIND,
+  SATURN_PARTNER_PROSE,
+  TRANSIT_INNER_PROSE,
+  TRANSIT_OUTER_PROSE
+} from "./interpretations-db.js";
+import { buildRelationshipMultisystem, buildSoloMultisystemSynthesis } from "./multisystem.js";
+import { ASPECT_META, QUINCUNX_HINT } from "./patterns.js";
 import { ENNEAGRAM_CORES, FUNCTION_META, INSTINCT_STACKS, MBTI_TYPES, WING_HINTS } from "./typology.js";
 
-const ELEMENT_TONE = {
-  Fire: { noun: "direct momentum", verb: "initiates boldly", style: "visible conviction and candid action" },
-  Earth: { noun: "tangible craft", verb: "builds patiently", style: "concrete proof, physical steadiness, and durable output" },
-  Air: { noun: "conceptual clarity", verb: "connects patterns", style: "verbal precision, curiosity, and mental agility" },
-  Water: { noun: "perceptive depth", verb: "reads undercurrents", style: "emotional memory, private loyalty, and protective care" }
+const HOUSE_SHORT_SPOTS = {
+  1: "first impressions",
+  2: "money and craft",
+  3: "daily speech",
+  4: "home life",
+  5: "creative play",
+  6: "weekday habits",
+  7: "close partnerships",
+  8: "shared trust",
+  9: "wide study",
+  10: "public work",
+  11: "chosen allies",
+  12: "private solitude"
 };
 
-const MODALITY_TONE = {
-  Cardinal: "prefers setting the direction early",
-  Fixed: "holds steady once committed and resists external pressure",
-  Mutable: "adapts fluidly across shifting contexts and parallel interests"
-};
+const HOUSE_LEAD_TEMPLATES = [
+  (spot, bodySentence) => `${bodySentence} Right at the front door of ${spot}, people pick up on this trait almost immediately.`,
+  (spot, bodySentence) => `${bodySentence} Grounded in ${spot}, practical choices around independence carry this mark.`,
+  (spot, bodySentence) => `${bodySentence} Woven through ${spot}, you hear this instinct clearly whenever you talk or write.`,
+  (spot, bodySentence) => `${bodySentence} Behind closed doors in ${spot}, trusted people see this side unguarded.`,
+  (spot, bodySentence) => `${bodySentence} Off the clock in ${spot}, leisure and creative projects draw from this well.`,
+  (spot, bodySentence) => `${bodySentence} Across ordinary weekdays in ${spot}, physical routines keep this standard moving.`,
+  (spot, bodySentence) => `${bodySentence} Sitting across the table in ${spot}, close equals meet this energy directly.`,
+  (spot, bodySentence) => `${bodySentence} Whenever stakes get serious in ${spot}, candor and loyalty follow this line.`,
+  (spot, bodySentence) => `${bodySentence} Out on open horizons of ${spot}, study and travel feed this appetite.`,
+  (spot, bodySentence) => `${bodySentence} Visible throughout ${spot}, career reputation takes its shape right here.`,
+  (spot, bodySentence) => `${bodySentence} Among good company in ${spot}, friendships rally around this shared aim.`,
+  (spot, bodySentence) => `${bodySentence} Quietly active inside ${spot}, solitary hours restore clarity without an audience.`,
+  (spot, bodySentence) => `${bodySentence} Anchored directly within ${spot}, everyday priorities reflect this steady posture.`,
+  (spot, bodySentence) => `${bodySentence} Centered squarely on ${spot}, long-range decisions return here for their bearings.`
+];
 
-export function applyBaselineSynthesis(profile, otherProfile = null, synastryBundle = null) {
+const DEC_INLINE_TEMPLATES = [
+  partner => ` North-south sky latitude also pairs this closely with ${partner}.`,
+  partner => ` Vertically across the sky, ${partner} travels at matching distance from the equator.`,
+  partner => ` Shared sky altitude ties this placement directly alongside ${partner}.`,
+  partner => ` On the vertical sky scale, ${partner} reinforces this theme step for step.`,
+  partner => ` Matching equatorial latitude links ${partner} right into this picture.`,
+  partner => ` Vertical sky geometry connects ${partner} closely with this placement.`,
+  partner => ` Equal sky distance from the equator pairs ${partner} with this instinct.`,
+  partner => ` Along the vertical meridian scale, ${partner} echoes this exact note.`
+];
+
+const ASPECT_SENTENCE_BUILDERS = [
+  (type, otherName, otherSign, roleA, roleB) => {
+    if (type === "Conjunction") return `${otherName} in ${otherSign} stands right next to this placement, tying ${roleA} and ${roleB} into one shared priority.`;
+    if (type === "Opposition") return `${otherName} in ${otherSign} pulls from across the sky, asking you to balance ${roleA} alongside ${roleB}.`;
+    if (type === "Trine") return `${otherName} in ${otherSign} backs this up smoothly, letting ${roleA} and ${roleB} cooperate without forced effort.`;
+    if (type === "Square") return `${otherName} in ${otherSign} adds constructive friction, sharpening both ${roleA} and ${roleB} through real decisions.`;
+    if (type === "Quincunx") return `${otherName} in ${otherSign} connects at a sideways angle, asking you to pace ${roleA} carefully around ${roleB}.`;
+    return `${otherName} in ${otherSign} offers a practical hand here, linking ${roleA} usefully with ${roleB}.`;
+  },
+  (type, otherName, otherSign, roleA, roleB) => {
+    if (type === "Conjunction") return `Paired closely with ${otherName} (${otherSign}), every move in ${roleA} immediately wakes up ${roleB}.`;
+    if (type === "Opposition") return `Across the wheel, ${otherName} (${otherSign}) acts as an honest counterweight between ${roleA} and ${roleB}.`;
+    if (type === "Trine") return `Steady support from ${otherName} (${otherSign}) gives ${roleA} an easy rhythm alongside ${roleB}.`;
+    if (type === "Square") return `Live tension with ${otherName} (${otherSign}) keeps you honest whenever ${roleA} bumps against ${roleB}.`;
+    if (type === "Quincunx") return `An angled bridge to ${otherName} (${otherSign}) rewards deliberate timing between ${roleA} and ${roleB}.`;
+    return `Cooperative ties with ${otherName} (${otherSign}) open practical room between ${roleA} and ${roleB}.`;
+  },
+  (type, otherName, otherSign, roleA, roleB) => {
+    if (type === "Conjunction") return `Because ${otherName} in ${otherSign} shares this space, ${roleA} blends straight into ${roleB}.`;
+    if (type === "Opposition") return `Holding both ends of the rope with ${otherName} in ${otherSign} keeps ${roleA} and ${roleB} fair.`;
+    if (type === "Trine") return `Natural alignment with ${otherName} in ${otherSign} lets ${roleA} reinforce ${roleB} on busy weeks.`;
+    if (type === "Square") return `Pressure against ${otherName} in ${otherSign} turns raw friction between ${roleA} and ${roleB} into real skill.`;
+    if (type === "Quincunx") return `Sideways geometry with ${otherName} in ${otherSign} teaches nimble adjustments between ${roleA} and ${roleB}.`;
+    return `Easy dialogue with ${otherName} in ${otherSign} turns ${roleA} and ${roleB} into steady allies.`;
+  }
+];
+
+const RX_NOTES = [
+  "Retrograde motion turns this instinct inward first, so you prefer verifying things privately before speaking up.",
+  "Because this planet was retrograde at birth, you trust your own independent read over crowd consensus.",
+  "With retrograde motion here, second thoughts are often sharper than your very first impulse.",
+  "Retrograde pacing makes this placement self-reliant, taking its cues from lived reflection rather than outside hype."
+];
+
+const MBTI_ITEM_TEMPLATES = [
+  (mTitle, fnTag, fnEveryday, pName, sName) => `With your ${mTitle} habits, ${sName} ${pName} shapes ${fnTag.toLowerCase()}. ${fnEveryday}`,
+  (mTitle, fnTag, fnEveryday, pName, sName) => `${sName} ${pName} adds distinct texture to ${fnTag.toLowerCase()} inside your ${mTitle} approach. ${fnEveryday}`,
+  (mTitle, fnTag, fnSummary, pName, sName) => `In day-to-day ${mTitle} thinking, ${pName} in ${sName} backs up ${fnTag.toLowerCase()}. ${fnSummary}`,
+  (mTitle, fnTag, fnSummary, pName, sName) => `Your ${mTitle} style leans on ${fnTag.toLowerCase()}, where ${sName} ${pName} sets the practical tone. ${fnSummary}`
+];
+
+const ENN_ITEM_TEMPLATES = [
+  (coreNum, drive, pName, sName, instLead) => `Type ${coreNum} motivation (${drive.toLowerCase()}) works directly through ${sName} ${pName}.${instLead ? ` In daily life, this ${instLead}.` : ""}`,
+  (coreNum, stress, pName, sName) => `Around ${sName} ${pName}, watch your Type ${coreNum} pressure reflex: ${stress.charAt(0).toLowerCase() + stress.slice(1)}`,
+  (coreNum, growth, pName, sName) => `When ${sName} ${pName} has breathing room, Type ${coreNum} steadiness opens up: ${growth.charAt(0).toLowerCase() + growth.slice(1)}`,
+  (coreNum, drive, pName, sName) => `${pName} in ${sName} gives concrete footing to what matters most for Type ${coreNum}: ${drive.toLowerCase()}`
+];
+
+export function applyBaselineSynthesis(profile, otherProfile = null, synastryBundle = null, magiCoupleBundle = null, relationshipContext = "romantic") {
   const mbtiObj = profile.mbti ? MBTI_TYPES[profile.mbti] : null;
   const ennObj = profile.ennCore ? ENNEAGRAM_CORES[profile.ennCore] : null;
-  const wingLabel = profile.ennWing && WING_HINTS[profile.ennWing] ? profile.ennWing : (ennObj ? `Type ${ennObj.num}` : null);
+  const wingHint = profile.ennWing && WING_HINTS[profile.ennWing] ? WING_HINTS[profile.ennWing] : "";
   const instObj = profile.instinct ? INSTINCT_STACKS[profile.instinct] : null;
+
+  const selfToken = profile.id === "b" ? "{{PERSON_B}}" : "{{PERSON_A}}";
   const partnerToken = profile.id === "b" ? "{{PERSON_A}}" : "{{PERSON_B}}";
 
-  // 1. Hydrate all planet + angle items
-  for (const item of Object.values(profile.items)) {
-    const signObj = SIGNS[item.signIndex];
-    const houseObj = profile.houses.find(h => h.num === item.house) || profile.houses[0];
-    const elTone = ELEMENT_TONE[signObj.el];
-    const modTone = MODALITY_TONE[signObj.mod];
-    const tightAsp = profile.aspects.find(a => a.a === item.id || a.b === item.id);
-    const partnerAspNode = tightAsp ? profile.items[tightAsp.a === item.id ? tightAsp.b : tightAsp.a] : null;
-    const signRulerName = profile.items[signObj.ruler]?.name || signObj.ruler;
+  // Always build unified Multisystem Synthesis (Pillar 1)
+  profile.multisystem = buildSoloMultisystemSynthesis(profile);
+  profile.overviewPortrait = profile.multisystem.wholePictureParagraphs;
 
-    item.summary = `${signObj.name} ${elTone.noun} channeled into ${houseObj.shortLabel.toLowerCase()} (${houseObj.name}).`;
+  // Personality-Only Profile (Birth Chart intentionally skipped)
+  if (profile.isTypologyOnly || !profile.items) {
+    profile.habitMap = buildTypologyOnlyHabitMap(mbtiObj);
+    profile.wiringCards = buildTypologyOnlyWiringCards(profile, mbtiObj, ennObj, wingHint, instObj);
+    if (otherProfile) {
+      profile.relationshipMultisystem = buildRelationshipMultisystem(profile, otherProfile, relationshipContext, null, null);
+    }
+    return;
+  }
+
+  const isMagi = profile.effectiveHouseSystem === "magi";
+
+  // 2. Hydrate Geocentric Items (Planets + Angles when non-null)
+  const itemEntries = Object.values(profile.items).filter(Boolean);
+  itemEntries.forEach((item, idx) => {
+    hydrateSingleItem(item, idx, profile, {
+      isMagi,
+      isHelio: false,
+      mbtiObj,
+      ennObj,
+      instObj,
+      otherProfile,
+      selfToken,
+      partnerToken
+    });
+  });
+
+  // 3. Hydrate Heliocentric Items (Earth + Mercury..Chiron) for Magi Helio view
+  if (profile.helioItems) {
+    Object.values(profile.helioItems).filter(Boolean).forEach((hItem, idx) => {
+      hydrateSingleItem(hItem, idx + 3, profile, {
+        isMagi: true,
+        isHelio: true,
+        mbtiObj,
+        ennObj,
+        instObj,
+        otherProfile,
+        selfToken,
+        partnerToken
+      });
+    });
+  }
+
+  // 4. Hydrate All 12 Houses (Placidus / Whole-Sign / Solar)
+  if (!isMagi && Array.isArray(profile.houses) && profile.houses.length === 12) {
+    hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken);
+  }
+
+  // 5. Hydrate Signature Patterns (Standard or Magi Polygons)
+  const allPatterns = [
+    ...(profile.patterns || []),
+    ...(profile.magi?.geoPolygons || []),
+    ...(profile.magi?.helioPolygons || [])
+  ];
+  const seenPatObj = new Set();
+  allPatterns.forEach((pat, idx) => {
+    if (!pat || seenPatObj.has(pat)) return;
+    seenPatObj.add(pat);
+    hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken);
+  });
+
+  // 6. Hydrate 4-Part Cognitive Habit Map & Mind/Drive Wiring Cards
+  profile.habitMap = buildFourPartHabitMap(profile, mbtiObj, isMagi);
+  profile.wiringCards = buildMindAndDriveCards(profile, mbtiObj, ennObj, wingHint, instObj, isMagi);
+
+  // 7. Hydrate Magi Solo Multi-Dimensional Reading Cards
+  if (profile.magi) {
+    profile.magiReadings = buildMagiProfileReadings(profile);
+  }
+
+  // 8. Hydrate Couple Synastry, Relationship Context Synthesis, & Couple Magi Combined Alignment
+  if (otherProfile) {
+    profile.relationshipMultisystem = buildRelationshipMultisystem(profile, otherProfile, relationshipContext, synastryBundle, magiCoupleBundle);
+  }
+  if (otherProfile && !otherProfile.isTypologyOnly && synastryBundle && Array.isArray(synastryBundle.synastryLinks)) {
+    hydrateCoupleSynastry(profile, otherProfile, synastryBundle, relationshipContext);
+  }
+  if (otherProfile && !otherProfile.isTypologyOnly && magiCoupleBundle) {
+    magiCoupleBundle.readings = buildMagiCoupleReadings(profile, otherProfile, magiCoupleBundle);
+  }
+}
+
+function buildTypologyOnlyHabitMap(mbtiObj) {
+  if (!mbtiObj) return [];
+  const slotMeta = [
+    { roleLabel: "Lead Lens", subtitle: "Your automatic camera angle before you even think about it" },
+    { roleLabel: "Second Look", subtitle: "The practical co-pilot you use to test and balance your first hunch" },
+    { roleLabel: "Off-Duty Habit", subtitle: "Where you unwind playfully, though over-relying on it alone stalls progress" },
+    { roleLabel: "Under Pressure", subtitle: "The blind spot that flares up when you are exhausted or cornered" }
+  ];
+  return mbtiObj.stack.map((fnCode, idx) => {
+    const fn = FUNCTION_META[fnCode];
+    const bodyText = idx === 3
+      ? `${fn.underStress} Noticing this signal early gives you a quick reset before fatigue runs the room.`
+      : idx === 0
+        ? `${fn.summary} ${fn.everyday}`
+        : idx === 1
+          ? `${fn.summary} This balances your first impression with steady everyday judgment.`
+          : `${fn.everyday}`;
+    return {
+      roleLabel: slotMeta[idx].roleLabel,
+      roleHint: slotMeta[idx].subtitle,
+      fnCode: fn.code,
+      fnName: fn.name,
+      shortTag: fn.shortTag,
+      coreQuestion: fn.coreQuestion,
+      selectId: "",
+      astroLink: `${fn.shortTag}`,
+      body: bodyText
+    };
+  });
+}
+
+function buildTypologyOnlyWiringCards(profile, mbtiObj, ennObj, wingHint, instObj) {
+  const cards = [];
+  if (mbtiObj) {
+    cards.push({
+      title: `${mbtiObj.code} \u00B7 ${mbtiObj.title}`,
+      badge: "Everyday Check",
+      fnCodes: mbtiObj.stack.slice(0, 2),
+      selectId: "",
+      astroLink: mbtiObj.stack.slice(0, 2).join(" / "),
+      detail: mbtiObj.everydayCheck
+    });
+  }
+  if (ennObj) {
+    const wTag = profile.ennWing || `Type ${ennObj.num}`;
+    cards.push({
+      title: `Enneagram ${wTag} (${ennObj.center} Center)`,
+      badge: "Core Drive",
+      fnCodes: [],
+      selectId: "",
+      astroLink: `${ennObj.center} Center`,
+      detail: `${ennObj.coreDrive}${wingHint ? ` Your wing adds ${wingHint.toLowerCase()}.` : ""} ${ennObj.growthShift}`
+    });
+    cards.push({
+      title: `Pressure Reflex & Reset (Type ${ennObj.num})`,
+      badge: "Stress Check",
+      fnCodes: [],
+      selectId: "",
+      astroLink: "Stress & Growth",
+      detail: ennObj.stressShift
+    });
+  }
+  if (instObj) {
+    cards.push({
+      title: `Attention Priorities \u00B7 ${instObj.label}`,
+      badge: "Daily Focus",
+      fnCodes: [],
+      selectId: "",
+      astroLink: instObj.sub,
+      detail: `In everyday life, your attention ${instObj.plainLead}.`
+    });
+  }
+  return cards;
+}
+
+function buildOverviewPortrait(profile, mbtiObj, ennObj, wingHint, instObj) {
+  const sun = profile.items.sun;
+  const moon = profile.items.moon;
+  const asc = profile.items.asc;
+  const isMagi = profile.effectiveHouseSystem === "magi";
+
+  let p1 = "";
+  if (isMagi) {
+    const earth = profile.helioItems?.earth;
+    const topChiron = profile.magi?.chironLinks?.[0];
+    const chironNote = topChiron
+      ? ` Chiron aligns closely with ${topChiron.partnerName}, backing your everyday judgment with earned warmth and steady recognition.`
+      : "";
+    p1 = `Your ${sun.signName} Sun sets your daylight direction while a ${moon.signName} Moon${profile.timeUnknown ? " (noon estimate)" : ""} governs how you unwind off-stage, grounded opposite by ${earth?.signName || SIGNS[(sun.signIndex + 6) % 12].name} Earth in the Sun-centered sky.${chironNote}`;
+  } else if (profile.timeUnknown) {
+    p1 = `Led by a ${sun.signName} Sun and a ${moon.signName} Moon (calculated for local noon), you pair ${sun.element.toLowerCase()}-sign conviction in public with ${moon.element.toLowerCase()}-sign instincts in private. Adding an exact birth time and city anytime unlocks your Rising sign and precise house divisions.`;
+  } else {
+    const rulerId = SIGNS[asc.signIndex].ruler;
+    const ruler = profile.items[rulerId] || sun;
+    const spot = HOUSE_SHORT_SPOTS[ruler.house] || "daily life";
+    p1 = `Walking into a room with ${asc.signName} Rising, people meet ${asc.element.toLowerCase()}-sign poise first, steered behind the scenes by a ${sun.signName} Sun and ${moon.signName} Moon. Because chart ruler ${ruler.name} works from ${ruler.signName} in the arena of ${spot}, your best momentum builds whenever ${spot} gets real attention.`;
+  }
+
+  let p2 = "";
+  if (mbtiObj && ennObj) {
+    const leadFn = FUNCTION_META[mbtiObj.stack[0]];
+    const auxFn = FUNCTION_META[mbtiObj.stack[1]];
+    const wingPhrase = wingHint ? ` (${wingHint.toLowerCase()})` : "";
+    const instPhrase = instObj ? `, while everyday energy ${instObj.plainLead}` : "";
+    p2 = `Mentally, your ${mbtiObj.title} habits pair ${leadFn.shortTag.toLowerCase()} with ${auxFn.shortTag.toLowerCase()}. Underneath that thinking style sits Enneagram Type ${ennObj.num}${wingPhrase}: ${ennObj.coreDrive.charAt(0).toLowerCase() + ennObj.coreDrive.slice(1).replace(/\.$/, "")}${instPhrase}.`;
+  } else if (mbtiObj) {
+    const leadFn = FUNCTION_META[mbtiObj.stack[0]];
+    const auxFn = FUNCTION_META[mbtiObj.stack[1]];
+    p2 = `Mentally, your ${mbtiObj.title} perspective combines ${leadFn.shortTag.toLowerCase()} with ${auxFn.shortTag.toLowerCase()}, giving ${profile.items.mercury.signName} Mercury a clear practical lane. Adding an Enneagram type in Birth & Type layers core motivation onto this portrait.`;
+  } else if (ennObj) {
+    const wingPhrase = wingHint ? ` (${wingHint.toLowerCase()})` : "";
+    p2 = `At the motivational level, Enneagram Type ${ennObj.num}${wingPhrase} anchors your choices around ${ennObj.coreDrive.toLowerCase().replace(/\.$/, "")}, working hand in hand with ${profile.items.mars.signName} Mars and ${profile.items.saturn.signName} Saturn.`;
+  } else {
+    const jup = profile.items.jupiter;
+    const sat = profile.items.saturn;
+    p2 = `Across longer seasons, ${jup.signName} Jupiter widens your reach through ${jup.element.toLowerCase()}-sign confidence while ${sat.signName} Saturn holds the line on durable standards. You can add Myers-Briggs or Enneagram anytime in Birth & Type to weave cognitive habits into every card.`;
+  }
+
+  return [p1, p2];
+}
+
+function hydrateSingleItem(item, idx, profile, ctx) {
+  const { isMagi, isHelio, mbtiObj, ennObj, instObj, otherProfile, selfToken, partnerToken } = ctx;
+  const signObj = SIGNS[item.signIndex];
+  const baseId = item.id;
+  const bodyProse = BODY_SIGN_PROSE[baseId]?.[signObj.name] || `${item.name} in ${signObj.name} shapes ${item.shortRole.toLowerCase()} with ${signObj.el.toLowerCase()}-sign directness.`;
+
+  if (isHelio) {
+    const helioAsp = profile.magi?.helioAspects?.find(a => a.a === item.id || a.b === item.id);
+    const hLatAsp = profile.magi?.helioLatAspects?.find(a => a.a === item.id || a.b === item.id);
+    item.summary = `Sun-centered ${signObj.name} ${item.name} anchoring ${item.shortRole.toLowerCase()}.`;
+    const otherH = helioAsp ? profile.helioItems[helioAsp.a === item.id ? helioAsp.b : helioAsp.a] : null;
+    const aspBuilder = ASPECT_SENTENCE_BUILDERS[idx % ASPECT_SENTENCE_BUILDERS.length];
+    const p2 = helioAsp && otherH
+      ? aspBuilder(helioAsp.type, otherH.name, otherH.signName, item.shortRole.toLowerCase(), otherH.shortRole.toLowerCase())
+      : hLatAsp
+        ? `Sharing a tight orbital plane alignment with ${hLatAsp.a === item.id ? hLatAsp.bName : hLatAsp.aName}, both placements reinforce one another steadily.`
+        : `Moving undisturbed in ${signObj.name} from the Sun's vantage, this placement acts as a clean, self-contained reserve.`;
+    item.astro = [bodyProse, p2];
+  } else if (isMagi) {
+    const mAsp = profile.magi?.geoAspects?.find(a => a.a === item.id || a.b === item.id);
+    const dAsp = profile.magi?.decAspects?.find(a => a.a === item.id || a.b === item.id);
+    item.summary = `${signObj.name} ${item.name} shaping ${item.shortRole.toLowerCase()} across sky longitude and latitude.`;
+    const otherM = mAsp ? profile.items[mAsp.a === item.id ? mAsp.b : mAsp.a] : null;
+    const aspBuilder = ASPECT_SENTENCE_BUILDERS[idx % ASPECT_SENTENCE_BUILDERS.length];
+    const decPartner = dAsp ? (dAsp.a === item.id ? dAsp.bName : dAsp.aName) : "";
+    const decSentence = dAsp
+      ? DEC_INLINE_TEMPLATES[idx % DEC_INLINE_TEMPLATES.length](decPartner)
+      : "";
+    const rxSentence = item.rx ? ` ${RX_NOTES[idx % RX_NOTES.length]}` : "";
+    const soloMagiClosers = [
+      `Operating independently inside ${signObj.name}, this placement keeps its own counsel.`,
+      `Standing unpressured in ${signObj.name}, this strength works at its own natural pace.`,
+      `Clear of tight cross-angles in ${signObj.name}, this instinct stays self-directed.`
+    ];
+    const p2 = mAsp && otherM
+      ? `${aspBuilder(mAsp.type, otherM.name, otherM.signName, item.shortRole.toLowerCase(), otherM.shortRole.toLowerCase())}${decSentence}${rxSentence}`
+      : `${soloMagiClosers[idx % soloMagiClosers.length]}${decSentence}${rxSentence}`;
+    item.astro = [bodyProse, p2];
+  } else {
+    const hNum = item.house || 1;
+    const spot = HOUSE_SHORT_SPOTS[hNum] || "daily life";
+    const houseLead = HOUSE_LEAD_TEMPLATES[idx % HOUSE_LEAD_TEMPLATES.length];
+    item.summary = `${signObj.name} ${item.name} guiding ${item.shortRole.toLowerCase()} through ${spot}.`;
 
     const p1 = item.kind === "angle" && profile.timeUnknown
-      ? `Because exact birth time is omitted, this chart uses Solar Whole-Sign houses anchored at 0\u00B0 ${profile.items.sun.signName}. Add a birth time and city anytime in Birth & Type to unlock your exact Rising sign and Midheaven degree.`
-      : `${item.name} in ${item.signLabel} places ${item.shortRole.toLowerCase()} inside the ${houseObj.name} (${houseObj.arena.toLowerCase()}). ${signObj.name} is ${signObj.mod.toLowerCase()} ${signObj.el.toLowerCase()}, meaning this part of your chart ${elTone.verb}, ${modTone}, and relies on ${elTone.style}.`;
+      ? `Because birth time was left open, this chart anchors its twelve life areas from the start of ${profile.items.sun.signName}. Supplying a birth time and city in Birth & Type calculates your exact eastern horizon and career peak.`
+      : houseLead(spot, bodyProse);
 
-    const p2 = tightAsp && partnerAspNode
-      ? `Its closest internal wire is a ${tightAsp.type.toLowerCase()} (${tightAsp.orbText} orb) with ${partnerAspNode.name} in ${partnerAspNode.signName} (${partnerAspNode.house}H), linking ${houseObj.shortLabel.toLowerCase()} directly to ${partnerAspNode.shortRole.toLowerCase()}.${item.rx ? " Retrograde motion turns this placement inward first, favoring independent verification before outward expression." : ""}`
-      : `Operating cleanly inside the ${houseObj.name}, its ruler traces back through ${signRulerName} mechanics so daily choices stay coherent.${item.rx ? " Retrograde motion keeps this energy self-directed and immune to crowd pressure." : ""}`;
+    const tightAsp = profile.aspects.find(a => a.a === item.id || a.b === item.id);
+    const otherNode = tightAsp ? profile.items[tightAsp.a === item.id ? tightAsp.b : tightAsp.a] : null;
+    const aspBuilder = ASPECT_SENTENCE_BUILDERS[idx % ASPECT_SENTENCE_BUILDERS.length];
+    const rxSentence = item.rx ? ` ${RX_NOTES[idx % RX_NOTES.length]}` : "";
+    const rulerName = profile.items[signObj.ruler]?.name || "the Sun";
+    const p2 = tightAsp && otherNode
+      ? `${aspBuilder(tightAsp.type, otherNode.name, otherNode.signName, item.shortRole.toLowerCase(), otherNode.shortRole.toLowerCase())}${rxSentence}`
+      : `Taking background cues from ${rulerName}, this placement works steadily inside ${spot} without constant tug-of-war.${rxSentence}`;
 
     item.astro = [p1, p2];
+  }
+
+  if (mbtiObj) {
+    const fnOrder = mbtiObj.stack;
+    const matchedCode = fnOrder.find(code => FUNCTION_META[code].planetLinks.includes(baseId)) || fnOrder[idx % 4];
+    const fn = FUNCTION_META[matchedCode];
+    const tpl = MBTI_ITEM_TEMPLATES[idx % MBTI_ITEM_TEMPLATES.length];
+    item.mbti = [tpl(mbtiObj.title, fn.shortTag, idx % 2 === 0 ? fn.everyday : fn.summary, item.name, signObj.name)];
+  } else {
+    item.mbti = [];
+  }
+
+  if (ennObj) {
+    const tpl = ENN_ITEM_TEMPLATES[idx % ENN_ITEM_TEMPLATES.length];
+    item.enneagram = [tpl(ennObj.num, ennObj.coreDrive, item.name, signObj.name, instObj?.plainLead || "")];
+  } else {
+    item.enneagram = [];
+  }
+
+  item.partnerMirror = otherProfile && !otherProfile.isTypologyOnly && otherProfile.items
+    ? buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio)
+    : "";
+}
+
+function hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken) {
+  const houseOpenings = [
+    (h, s, occ) => occ ? `${s.name} sets the tone as you walk into unfamiliar rooms, amplified directly by ${occ}.` : `With ${s.name} greeting strangers at the door, first impressions stay composed and unforced.`,
+    (h, s, occ) => occ ? `Money, tools, and earned self-reliance carry strong ${s.name} focus with ${occ} present here.` : `${s.name} guides how you earn your keep and judge lasting quality without financial drama.`,
+    (h, s, occ) => occ ? `Daily conversation, siblings, and writing stay lively under ${s.name} with ${occ} active.` : `Everyday speech and study follow ${s.name}'s pace, taking steady cues from its ruling planet.`,
+    (h, s, occ) => occ ? `Home base and private family roots gather real weight in ${s.name} alongside ${occ}.` : `Behind closed doors, ${s.name} shapes what helps you unwind and protect your household.`,
+    (h, s, occ) => occ ? `Creative projects, play, and courtship light up in ${s.name} through ${occ}.` : `Unforced joy and creative hobbies follow ${s.name}'s taste whenever work wraps up.`,
+    (h, s, occ) => occ ? `Weekday craft, training, and practical upkeep stay busy in ${s.name} with ${occ} on duty.` : `Ordinary Tuesday routines run cleanest when paced around ${s.name}'s natural rhythm.`,
+    (h, s, occ) => occ ? `Committed one-on-one bonds bring ${occ} right across the table in ${s.name}.` : `Spouses and close collaborators meet ${s.name}'s sense of fairness across the table from you.`,
+    (h, s, occ) => occ ? `Shared finances, candor, and high-trust agreements concentrate in ${s.name} via ${occ}.` : `Deep trust and joint obligations unfold at ${s.name}'s deliberate, observant pace.`,
+    (h, s, occ) => occ ? `Long-range study, travel, and philosophy stretch wide in ${s.name} with ${occ} aboard.` : `Your wider worldview grows through ${s.name} curiosity whenever you step outside familiar ground.`,
+    (h, s, occ) => occ ? `Public reputation and long-horizon career work stand out in ${s.name} backed by ${occ}.` : `Vocation and professional respect build steadily around ${s.name} standards over the years.`,
+    (h, s, occ) => occ ? `Friendships, crews, and shared future aims gather momentum in ${s.name} around ${occ}.` : `Chosen allies and community ties form naturally where ${s.name} camaraderie feels genuine.`,
+    (h, s, occ) => occ ? `Off-stage solitude and quiet recovery run deep in ${s.name} alongside ${occ}.` : `Private rest behind shut doors follows ${s.name}'s quiet way of clearing mental static.`
+  ];
+
+  const rulerTieTemplates = [
+    (r, spot) => `Ruling planet ${r.name} works over in ${r.signName} around ${spot}, linking both arenas.`,
+    (r, spot) => `Because ${r.name} (${r.signName}) stewards this house from ${spot}, choices there echo back here.`,
+    (r, spot) => `Look to ${r.signName} ${r.name} in ${spot} whenever you want practical traction here.`,
+    (r, spot) => `Progress here tracks closely with ${r.name} in ${r.signName}, connecting daily moves to ${spot}.`,
+    (r, spot) => `${r.signName} ${r.name} sets the pace from ${spot}, keeping this part of life grounded.`,
+    (r, spot) => `Follow ${r.name} over in ${r.signName} (${spot}) to see how momentum builds here.`
+  ];
+
+  profile.houses.forEach((h, idx) => {
+    const rulerItem = profile.items[h.ruler] || profile.items.sun;
+    const signObj = SIGNS[h.cuspSignIndex];
+    const occList = h.occupants.map(oid => `${profile.items[oid].name} (${profile.items[oid].signName})`);
+    const occText = occList.join(" and ");
+    const rulerSpot = HOUSE_SHORT_SPOTS[rulerItem.house] || "daily life";
+
+    h.summary = occList.length
+      ? `${signObj.name} life arena holding ${occList.join(", ")}.`
+      : `Open ${signObj.name} arena stewarded by ${rulerItem.name} in ${rulerItem.signName}.`;
+
+    h.astro = [
+      `${houseOpenings[idx](h, signObj, occText)} ${signObj.signHint}`,
+      rulerTieTemplates[idx % rulerTieTemplates.length](rulerItem, rulerSpot)
+    ];
 
     if (mbtiObj) {
-      const [dom, aux, , inf] = mbtiObj.stack;
-      const domMeta = FUNCTION_META[dom];
-      const auxMeta = FUNCTION_META[aux];
-      const matchedFn = domMeta.planetLinks.includes(item.id)
-        ? domMeta
-        : auxMeta.planetLinks.includes(item.id)
-          ? auxMeta
-          : FUNCTION_META[inf];
-      item.mbti = [
-        `Inside an ${mbtiObj.code} (${mbtiObj.stack.join("-")}) mind, ${item.signName} ${item.name} colors ${matchedFn.code} (${matchedFn.shortTag}). ${matchedFn.summary}`,
-        `Anchored in the ${houseObj.name}, ${signObj.el.toLowerCase()} ${elTone.noun} keeps ${dom}/${aux} processing grounded in ${houseObj.shortLabel.toLowerCase()} decisions.`
+      const fn = FUNCTION_META[mbtiObj.stack[idx % 2]];
+      const mbtiHouseLines = [
+        `${mbtiObj.title} judgment brings ${fn.shortTag.toLowerCase()} into ${h.shortLabel.toLowerCase()}, backed by ${rulerItem.signName} ${rulerItem.name}.`,
+        `Around ${h.shortLabel.toLowerCase()}, ${fn.shortTag.toLowerCase()} keeps your ${mbtiObj.title} choices grounded through ${rulerItem.name}.`,
+        `Your ${mbtiObj.title} lens approaches ${h.shortLabel.toLowerCase()} via ${fn.shortTag.toLowerCase()} and ${signObj.name} poise.`,
+        `When navigating ${h.shortLabel.toLowerCase()}, ${fn.shortTag.toLowerCase()} pairs naturally with ${signObj.name} standards.`
       ];
+      h.mbti = [mbtiHouseLines[idx % mbtiHouseLines.length]];
     } else {
-      item.mbti = [
-        `Select a Myers-Briggs type in Birth & Type to map how your cognitive stack interacts with ${item.signName} ${item.name} in the ${houseObj.name}.`
-      ];
+      h.mbti = [];
     }
 
     if (ennObj) {
-      const wingNote = profile.ennWing && WING_HINTS[profile.ennWing]
-        ? `${profile.ennWing} (${WING_HINTS[profile.ennWing].toLowerCase()})`
-        : ennObj.name;
-      const instNote = instObj ? ` Under your ${instObj.code} stack, energy prioritizes ${instObj.sub.split("·")[0].trim().toLowerCase()}.` : "";
-      item.enneagram = [
-        `Through ${wingNote}, core ${ennObj.center.toLowerCase()}-center motivation (${ennObj.coreDrive.toLowerCase()}) expresses itself through ${signObj.name}'s ${elTone.style}.`,
-        `Placed in the ${houseObj.name}, you protect autonomy and momentum best when ${houseObj.shortLabel.toLowerCase()} stays aligned with your own standards.${instNote}`
+      const ennHouseLines = [
+        `Type ${ennObj.num} priorities (${ennObj.center.toLowerCase()} center) shape how you protect ${h.shortLabel.toLowerCase()}.`,
+        `Around ${h.shortLabel.toLowerCase()}, Enneagram Type ${ennObj.num} stays steadiest when expectations stay explicit.`,
+        `In ${h.shortLabel.toLowerCase()}, your Type ${ennObj.num} drive favors earned trust over performative busywork.`,
+        `Handling ${h.shortLabel.toLowerCase()} through Type ${ennObj.num} standards keeps daily energy honest.`
       ];
+      h.enneagram = [ennHouseLines[idx % ennHouseLines.length]];
     } else {
-      item.enneagram = [
-        `Select an Enneagram type in Birth & Type to see how your core motivation shapes ${item.signName} ${item.name}.`
-      ];
+      h.enneagram = [];
     }
 
-    if (otherProfile) {
-      item.partnerMirror = buildPartnerMirrorLine(item, otherProfile, partnerToken);
+    if (otherProfile && !otherProfile.isTypologyOnly && otherProfile.houses?.[idx]) {
+      const oHouse = otherProfile.houses[idx];
+      const oRuler = otherProfile.items[oHouse.ruler] || otherProfile.items.sun;
+      h.partnerMirror = `${partnerToken} approaches ${h.shortLabel.toLowerCase()} through ${SIGNS[oHouse.cuspSignIndex].name} (${oRuler.name} in ${oRuler.signName}), offering a distinct rhythm beside your ${signObj.name} style.`;
     } else {
-      item.partnerMirror = "";
+      h.partnerMirror = "";
     }
+  });
+}
+
+function hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken) {
+  const mapSource = pat.frame === "helio" ? profile.helioItems : profile.items;
+  const nodeItems = (pat.nodes || []).map(nid => mapSource?.[nid] || profile.items?.[nid]).filter(Boolean);
+  const namesPlain = nodeItems.map(n => `${n.name} (${n.signName})`).join(", ");
+  const kindProse = POLYGON_PROSE_BY_KIND[pat.patternKind] || pat.roleHint || "Linked placements working together across the sky.";
+
+  pat.roleHint = pat.roleHint || kindProse;
+  pat.summary = `${pat.patternKind} uniting ${nodeItems.map(n => n.name).join(", ")}.`;
+
+  const anchorItem = nodeItems[nodeItems.length - 1] || profile.items.sun;
+  const secondParaTemplates = [
+    `Whenever transit weather touches one corner here, ${namesPlain} respond together rather than one by one.`,
+    `In practical terms, leaning on ${anchorItem.signName} ${anchorItem.name} gives this whole configuration clear forward footing.`,
+    `Because ${namesPlain} share tight geometric symmetry, progress on one front quickly unlocks the others.`
+  ];
+
+  pat.astro = [kindProse, secondParaTemplates[idx % secondParaTemplates.length]];
+
+  if (mbtiObj) {
+    const f0 = FUNCTION_META[mbtiObj.stack[0]];
+    const f1 = FUNCTION_META[mbtiObj.stack[1]];
+    pat.mbti = [`Inside your ${mbtiObj.title} habits, this geometry links ${f0.shortTag.toLowerCase()} with ${f1.shortTag.toLowerCase()} so big ideas finish cleanly.`];
+  } else {
+    pat.mbti = [];
   }
 
-  // 2. Hydrate all 12 houses
-  for (const h of profile.houses) {
-    const rulerItem = profile.items[h.ruler] || profile.items.sun;
-    const signObj = SIGNS[h.cuspSignIndex];
-    const occNames = h.occupants.map(oid => `${profile.items[oid].name} (${profile.items[oid].signName})`);
-    h.summary = occNames.length
-      ? `Active arena holding ${occNames.join(", ")}, steered by ${signObj.name} on the cusp.`
-      : `Open ${signObj.name} arena routed cleanly through ${rulerItem.name} in the ${rulerItem.house}H.`;
-
-    h.astro = [
-      occNames.length
-        ? `With ${signObj.name} on the ${h.name} cusp and ${occNames.join(" plus ")} inside, ${h.arena.toLowerCase()} is a high-focus zone in your chart. ${signObj.signHint}`
-        : `An unoccupied ${h.name} in ${signObj.name} means ${h.arena.toLowerCase()} runs without constant background friction, taking its cues from ${rulerItem.name} in ${rulerItem.signName} (${rulerItem.house}H).`,
-      `Because ${rulerItem.name} governs this house from your ${ordinalHouse(rulerItem.house)}, progress in ${h.shortLabel.toLowerCase()} ties directly into ${rulerItem.shortRole.toLowerCase()}.`
-    ];
-
-    h.mbti = mbtiObj
-      ? [`For an ${mbtiObj.code}, ${signObj.name} on the ${h.name} channels ${mbtiObj.stack[0]}-${mbtiObj.stack[1]} judgment into ${h.shortLabel.toLowerCase()}, keeping standards practical through ${rulerItem.signName} ${rulerItem.name}.`]
-      : [`Add a Myers-Briggs type in Birth & Type to map cognitive preferences across your ${h.name}.`];
-
-    h.enneagram = ennObj
-      ? [`In ${wingLabel} dynamics, the ${h.name} reflects how your ${ennObj.center.toLowerCase()} center manages ${h.shortLabel.toLowerCase()} without losing personal equilibrium.`]
-      : [`Add an Enneagram type in Birth & Type to connect core drive with your ${h.name}.`];
-
-    h.partnerMirror = otherProfile
-      ? `Compare with ${partnerToken}'s ${h.name} (${otherProfile.houses[h.num - 1].cuspSign}, ruled by ${otherProfile.items[otherProfile.houses[h.num - 1].ruler].name}) to see how your ${h.shortLabel.toLowerCase()} rhythms interlock.`
-      : "";
+  if (ennObj) {
+    pat.enneagram = [`For Enneagram Type ${ennObj.num}, this pattern provides steady backing for ${ennObj.coreDrive.toLowerCase().replace(/\.$/, "")}.`];
+  } else {
+    pat.enneagram = [];
   }
 
-  // 3. Hydrate signature patterns
-  for (const pat of profile.patterns) {
-    const nodeItems = pat.nodes.map(nid => profile.items[nid]).filter(Boolean);
-    const names = nodeItems.map(n => `${n.name} (${n.signName}, ${n.house}H)`).join(", ");
-    pat.summary = `${pat.patternKind} linking ${nodeItems.map(n => n.name).join(", ")} across your chart.`;
-    pat.astro = [
-      `This ${pat.patternKind} connects ${names}. Whenever one corner of this geometry activates, the linked placements respond together as a single circuit.`,
-      `${pat.roleHint} In day-to-day life, leaning on ${nodeItems[nodeItems.length - 1].name} in the ${ordinalHouse(nodeItems[nodeItems.length - 1].house)} turns raw pressure into steady output.`
-    ];
-    pat.mbti = mbtiObj
-      ? [`Within your ${mbtiObj.code} stack (${mbtiObj.stack.join("-")}), this pattern bridges ${FUNCTION_META[mbtiObj.stack[0]].shortTag.toLowerCase()} with ${FUNCTION_META[mbtiObj.stack[1]].shortTag.toLowerCase()}, preventing scattered effort.`]
-      : [`Add your Myers-Briggs type in Birth & Type to see how this ${pat.patternKind} supports your cognitive stack.`];
-    pat.enneagram = ennObj
-      ? [`For ${wingLabel}, this circuit supplies reliable traction for ${ennObj.coreDrive.toLowerCase().replace(/\.?$/, ".")}`]
-      : [`Add your Enneagram type in Birth & Type to connect this geometric pattern to your core motivation.`];
-    pat.partnerMirror = otherProfile
-      ? `${partnerToken}'s ${otherProfile.items[pat.nodes[0]]?.signName || ""} ${otherProfile.items[pat.nodes[0]]?.name || "chart"} interacts directly with the degree zones of this pattern.`
-      : "";
-  }
-
-  // 4. Build Wiring Cards for the "Personality & Drives" tab
-  profile.wiringCards = buildWiringCards(profile, mbtiObj, ennObj, wingLabel, instObj);
-
-  // 5. Hydrate Synastry links if Couple Mode bundle passed
-  if (otherProfile && synastryBundle && Array.isArray(synastryBundle.synastryLinks)) {
-    for (const link of synastryBundle.synastryLinks) {
-      const itemA = profile.items[link.aNode];
-      const itemB = otherProfile.items[link.bNode];
-      const meta = ASPECT_META[link.aspectType] || ASPECT_META.Conjunction;
-      link.tag = meta.friendlyTag;
-      link.title = `${itemA.name} & ${itemB.name}: ${meta.friendlyTag} (${itemA.signName} / ${itemB.signName})`;
-      const typoBridge = (profile.mbti && otherProfile.mbti)
-        ? ` Combined with {{PERSON_A}}'s ${profile.mbti} and {{PERSON_B}}'s ${otherProfile.mbti} lenses, this aspect shapes how both of you trade ideas and pace shared decisions.`
-        : "";
-      link.body = `{{PERSON_A}}'s ${itemA.signLabel} ${itemA.name} (${itemA.house}H) forms a ${link.orb} ${link.aspectType.toLowerCase()} with {{PERSON_B}}'s ${itemB.signLabel} ${itemB.name} (${itemB.house}H). ${meta.plainHint} Together, {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} meets {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()} with immediate recognition.${typoBridge}`;
-    }
+  if (otherProfile && !otherProfile.isTypologyOnly && nodeItems[0]) {
+    const matchOther = otherProfile.items?.[nodeItems[0].id] || otherProfile.items?.sun;
+    pat.partnerMirror = `${partnerToken}'s ${matchOther.signName} ${matchOther.name} brings its own perspective alongside ${namesPlain}.`;
+  } else {
+    pat.partnerMirror = "";
   }
 }
 
-function buildPartnerMirrorLine(item, otherProfile, partnerToken) {
-  const otherSame = otherProfile.items[item.id];
-  if (!otherSame) return "";
-  // Find tightest cross-chart aspect to item
+function buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio = false) {
+  const otherMap = isHelio ? (otherProfile.helioItems || {}) : (otherProfile.items || {});
+  const otherSame = otherMap[item.id];
   let best = null;
-  for (const cand of Object.values(otherProfile.items)) {
-    if (cand.kind !== "planet" && cand.kind !== "angle") continue;
+
+  for (const cand of Object.values(otherMap)) {
+    if (!cand || (cand.kind !== "planet" && cand.kind !== "angle")) continue;
     let diff = Math.abs(item.lon - cand.lon) % 360;
     if (diff > 180) diff = 360 - diff;
-    for (const [type, meta] of Object.entries(ASPECT_META)) {
-      const orb = Math.abs(diff - meta.angle);
-      if (orb <= 6.0 && (!best || orb < best.orb)) {
-        best = { cand, type, orb, tag: meta.friendlyTag };
+    const aspectEntries = isHelio
+      ? [...Object.entries(ASPECT_META), ["Quincunx", QUINCUNX_HINT]]
+      : Object.entries(ASPECT_META);
+    for (const [type, meta] of aspectEntries) {
+      const maxAllowed = isHelio ? 3.0 : 5.5;
+      const delta = Math.abs(diff - meta.angle);
+      if (delta <= maxAllowed && (!best || delta < best.delta)) {
+        best = { cand, type, delta, tag: meta.friendlyTag };
       }
     }
   }
+
   if (best) {
-    return `Your ${item.signName} ${item.name} forms a tight ${best.type.toLowerCase()} (${best.orb.toFixed(1)}\u00B0 orb, ${best.tag.toLowerCase()}) with ${partnerToken}'s ${best.cand.signName} ${best.cand.name} (${best.cand.house}H), while ${partnerToken}'s own ${otherSame.name} sits in ${otherSame.signLabel} (${otherSame.house}H).`;
+    const sameTail = otherSame ? `, while ${partnerToken}'s own ${otherSame.name} works from ${otherSame.signName}` : "";
+    return `${selfToken}'s ${item.signName} ${item.name} forms a close ${best.type.toLowerCase()} (${best.tag.toLowerCase()}) with ${partnerToken}'s ${best.cand.signName} ${best.cand.name}${sameTail}.`;
   }
-  return `While your ${item.name} operates from ${item.signLabel} (${item.house}H), ${partnerToken}'s ${otherSame.name} sits in ${otherSame.signLabel} (${otherSame.house}H), pairing ${item.element} and ${otherSame.element} approaches to ${item.shortRole.toLowerCase()}.`;
+  if (otherSame) {
+    return `${selfToken}'s ${item.name} in ${item.signName} meets ${partnerToken}'s ${otherSame.name} in ${otherSame.signName}, pairing ${item.element.toLowerCase()} and ${otherSame.element.toLowerCase()} instincts around ${item.shortRole.toLowerCase()}.`;
+  }
+  return "";
 }
 
-function buildWiringCards(profile, mbtiObj, ennObj, wingLabel, instObj) {
+function buildFourPartHabitMap(profile, mbtiObj, isMagi) {
+  if (!mbtiObj) return [];
+  const slotMeta = [
+    { roleLabel: "Lead Lens", subtitle: "Your automatic camera angle before you even think about it" },
+    { roleLabel: "Second Look", subtitle: "The practical co-pilot you use to test and balance your first hunch" },
+    { roleLabel: "Off-Duty Habit", subtitle: "Where you unwind playfully, though over-relying on it alone stalls progress" },
+    { roleLabel: "Under Pressure", subtitle: "The blind spot that flares up when you are exhausted or cornered" }
+  ];
+  const fallbackIds = ["sun", "mercury", "venus", "saturn"];
+
+  return mbtiObj.stack.map((fnCode, idx) => {
+    const fn = FUNCTION_META[fnCode];
+    const pId = fn.planetLinks.find(k => profile.items[k]) || fallbackIds[idx];
+    const pItem = profile.items[pId] || profile.items.sun;
+    const coordPill = isMagi || !pItem.house
+      ? `${pItem.signLabel} ${pItem.name}`
+      : `${pItem.signLabel} ${pItem.name} \u00B7 ${ordinalHouse(pItem.house)}`;
+
+    const bodyText = idx === 3
+      ? `${fn.underStress} In your chart, ${pItem.signName} ${pItem.name} marks where slowing down and taking an honest breather pays off fastest.`
+      : idx === 0
+        ? `${fn.summary} ${fn.everyday} Alongside ${pItem.signName} ${pItem.name}, this sets your default pace.`
+        : idx === 1
+          ? `${fn.summary} Paired with ${pItem.signName} ${pItem.name}, this turns raw observations into decisions that hold up.`
+          : `${fn.everyday} ${pItem.signName} ${pItem.name} colors how this side of your mind relaxes off the clock.`;
+
+    return {
+      roleLabel: slotMeta[idx].roleLabel,
+      roleHint: slotMeta[idx].subtitle,
+      fnCode: fn.code,
+      fnName: fn.name,
+      shortTag: fn.shortTag,
+      coreQuestion: fn.coreQuestion,
+      selectId: pId,
+      astroLink: coordPill,
+      body: bodyText
+    };
+  });
+}
+
+function buildMindAndDriveCards(profile, mbtiObj, ennObj, wingHint, instObj, isMagi) {
   const cards = [];
 
   if (mbtiObj) {
-    const roles = ["Dominant Lens", "Auxiliary Engine", "Tertiary Balance", "Inferior Anchor"];
-    const defaultPlanets = ["sun", "mercury", "venus", "saturn"];
-    mbtiObj.stack.forEach((fnCode, idx) => {
-      const fn = FUNCTION_META[fnCode];
-      const pId = fn.planetLinks.find(k => profile.items[k]) || defaultPlanets[idx];
-      const pItem = profile.items[pId];
-      cards.push({
-        title: `${roles[idx].split(" ")[0]} ${fn.code} (${fn.name})`,
-        badge: roles[idx],
-        selectId: pId,
-        astroLink: `${pItem.signLabel} ${pItem.name} (${ordinalHouse(pItem.house)})`,
-        detail: `${fn.summary} In your chart, this maps cleanly onto ${pItem.signName} ${pItem.name} in the ${ordinalHouse(pItem.house)}, grounding ${fn.shortTag.toLowerCase()} in ${pItem.shortRole.toLowerCase()}.`
-      });
+    const f0 = FUNCTION_META[mbtiObj.stack[0]];
+    const f1 = FUNCTION_META[mbtiObj.stack[1]];
+    const sun = profile.items.sun;
+    const merc = profile.items.mercury;
+    cards.push({
+      title: `${mbtiObj.code} \u00B7 ${mbtiObj.title}`,
+      badge: "Everyday Check",
+      fnCodes: [f0.code, f1.code],
+      selectId: "mercury",
+      astroLink: `${merc.signName} Mercury + ${sun.signName} Sun`,
+      detail: `${mbtiObj.everydayCheck} Combining ${f0.shortTag.toLowerCase()} with ${f1.shortTag.toLowerCase()}, your mind works naturally through ${merc.signName} Mercury's ${merc.element.toLowerCase()}-sign style.`
     });
-  } else {
-    // Pure astrological Big Three cards when MBTI is skipped
-    for (const [pId, label] of [["sun", "Core Vitality"], ["moon", "Emotional Rhythm"], ["mercury", "Cognitive Style"]]) {
+  } else if (!ennObj && !instObj) {
+    for (const [pId, badge] of [["sun", "Core Purpose"], ["moon", "Private Rest"], ["mercury", "Thinking Style"]]) {
       const p = profile.items[pId];
       cards.push({
         title: `${p.name} in ${p.signName}`,
-        badge: label,
+        badge,
+        fnCodes: [],
         selectId: pId,
-        astroLink: `${p.signLabel} (${ordinalHouse(p.house)})`,
-        detail: `${p.astro[0]}`
+        astroLink: isMagi || !p.house ? p.signLabel : `${p.signLabel} \u00B7 ${ordinalHouse(p.house)}`,
+        detail: p.astro[0]
       });
     }
   }
 
   if (ennObj) {
-    const corePlanetId = ennObj.planetLinks.find(k => profile.items[k]) || "mars";
-    const cp = profile.items[corePlanetId];
+    const cpId = ennObj.planetLinks.find(k => profile.items[k]) || "mars";
+    const cp = profile.items[cpId];
+    const wTag = profile.ennWing || `Type ${ennObj.num}`;
     cards.push({
-      title: `Enneagram ${wingLabel} (${ennObj.center} Center)`,
+      title: `Enneagram ${wTag} (${ennObj.center} Center)`,
       badge: "Core Drive",
-      selectId: corePlanetId,
-      astroLink: `${cp.signLabel} ${cp.name} (${ordinalHouse(cp.house)})`,
-      detail: `Core motivation centers on ${ennObj.coreDrive.toLowerCase().replace(/\.?$/, ".")} Paired with ${cp.signName} ${cp.name} in your ${ordinalHouse(cp.house)}, pressure converts into steady, self-directed action.`
+      fnCodes: [],
+      selectId: cpId,
+      astroLink: isMagi || !cp.house ? `${cp.signLabel} ${cp.name}` : `${cp.signLabel} ${cp.name} \u00B7 ${ordinalHouse(cp.house)}`,
+      detail: `${ennObj.coreDrive}${wingHint ? ` Your wing adds ${wingHint.toLowerCase()}.` : ""} ${ennObj.growthShift}`
+    });
+
+    const sat = profile.items.saturn;
+    cards.push({
+      title: `Pressure Reflex & Reset (Type ${ennObj.num})`,
+      badge: "Stress Check",
+      fnCodes: [],
+      selectId: "saturn",
+      astroLink: `${sat.signName} Saturn`,
+      detail: `${ennObj.stressShift} ${sat.signName} Saturn helps you catch that pattern early by keeping commitments explicit and realistic.`
     });
   }
 
@@ -228,24 +650,307 @@ function buildWiringCards(profile, mbtiObj, ennObj, wingLabel, instObj) {
     const v = profile.items.venus;
     const m = profile.items.moon;
     cards.push({
-      title: `Instinctual Stack: ${instObj.label}`,
-      badge: "Instinctual Priority",
+      title: `Attention Priorities \u00B7 ${instObj.label}`,
+      badge: "Daily Focus",
+      fnCodes: [],
       selectId: "venus",
-      astroLink: `${v.signName} Venus (${v.house}H) + ${m.signName} Moon (${m.house}H)`,
-      detail: `${instObj.sub}. Your ${ordinalHouse(v.house)} ${v.signName} Venus and ${ordinalHouse(m.house)} ${m.signName} Moon show where relational bandwidth and daily comfort recharge fastest.`
+      astroLink: `${v.signName} Venus + ${m.signName} Moon`,
+      detail: `In everyday life, your attention ${instObj.plainLead}. ${v.signName} Venus and ${m.signName} Moon show what makes home base and close company genuinely rewarding.`
     });
   }
 
-  if (profile.patterns[0]) {
-    const pat = profile.patterns[0];
+  const topPat = isMagi ? (profile.magi?.geoPolygons?.[0] || profile.patterns?.[0]) : profile.patterns?.[0];
+  if (topPat) {
     cards.push({
-      title: `Chart Signature: ${pat.name}`,
-      badge: pat.shortRole,
-      selectId: pat.id,
-      astroLink: pat.subtitle,
-      detail: pat.astro[0]
+      title: `Chart Geometry \u00B7 ${topPat.name}`,
+      badge: topPat.shortRole,
+      fnCodes: [],
+      selectId: topPat.id,
+      astroLink: topPat.subtitle,
+      detail: topPat.astro?.[0] || topPat.roleHint
     });
   }
 
   return cards;
+}
+
+function buildMagiProfileReadings(profile) {
+  const m = profile.magi;
+  const earth = profile.helioItems?.earth;
+  const polyCount = (m.geoPolygons?.length || 0) + (m.helioPolygons?.length || 0);
+
+  const overview = [
+    `Viewing your chart without house divisions puts pure planetary geometry front and center across both longitudes and north-south sky latitudes.${polyCount ? ` Your birth sky forms ${polyCount} tight symmetrical ${polyCount === 1 ? "polygon" : "polygons"} within three degrees.` : " Your placements favor crisp two-planet alignments over crowded multi-planet clusters."}`,
+    earth
+      ? `From the Sun's vantage, ${earth.signName} Earth sits directly across from your ${profile.items.sun.signName} Sun, anchoring ${m.helioAspects.length} tight Sun-centered alignments alongside ${m.decAspects.length} north-south sky pairs.`
+      : `Across north-south sky coordinates and tight three-degree angles, Chiron and Saturn highlight where natural ease meets earned discipline.`
+  ];
+
+  const chironOpeners = [
+    (c, prose) => `${c.partnerName} aligns closely with Chiron here: ${prose.charAt(0).toLowerCase() + prose.slice(1)}`,
+    (c, prose) => `Between Chiron and ${c.partnerName}, ${prose.charAt(0).toLowerCase() + prose.slice(1)}`,
+    (c, prose) => `Paired directly with ${c.partnerName}, Chiron brings steady perspective: ${prose.charAt(0).toLowerCase() + prose.slice(1)}`
+  ];
+
+  const chironCards = (m.chironLinks || []).slice(0, 5).map((c, i) => {
+    const baseProse = CHIRON_PARTNER_PROSE[c.partnerId] || "Earned wisdom backs practical trust and steady follow-through here.";
+    return {
+      id: `chiron-card-${i + 1}`,
+      title: `Chiron & ${c.partnerName}`,
+      badge: c.isExactPrecision ? "Exact Alignment" : "Supportive Link",
+      pill: `${c.type} \u00B7 ${c.orbText} \u00B7 ${c.dimension}`,
+      selectId: c.dimension.startsWith("Heliocentric") ? c.partnerId : (profile.items[c.partnerId] ? c.partnerId : "chiron"),
+      frame: c.dimension.startsWith("Heliocentric") ? "helio" : "geo",
+      body: chironOpeners[i % chironOpeners.length](c, baseProse)
+    };
+  });
+
+  const saturnOpeners = [
+    (s, prose) => `Saturn's close angle to ${s.partnerName} calls for honest pacing: ${prose.charAt(0).toLowerCase() + prose.slice(1)}`,
+    (s, prose) => `With Saturn pressing on ${s.partnerName}, ${prose.charAt(0).toLowerCase() + prose.slice(1)}`,
+    (s, prose) => `Around ${s.partnerName}, Saturn rewards clear boundaries: ${prose.charAt(0).toLowerCase() + prose.slice(1)}`
+  ];
+
+  const saturnCards = (m.saturnChecks || []).slice(0, 4).map((s, i) => {
+    const baseProse = SATURN_PARTNER_PROSE[s.partnerId] || "Clear agreements and unhurried follow-through prevent unnecessary wear and tear.";
+    return {
+      id: `saturn-card-${i + 1}`,
+      title: `Saturn & ${s.partnerName}`,
+      badge: "Pacing & Standards",
+      pill: `${s.type} \u00B7 ${s.orbText} \u00B7 ${s.dimension}`,
+      selectId: s.dimension.startsWith("Heliocentric") ? s.partnerId : (profile.items[s.partnerId] ? s.partnerId : "saturn"),
+      frame: s.dimension.startsWith("Heliocentric") ? "helio" : "geo",
+      body: saturnOpeners[i % saturnOpeners.length](s, baseProse)
+    };
+  });
+
+  const decOpeners = [
+    (d, aObj, bObj) => `${d.aName} and ${d.bName} travel on ${d.type === "Parallel" ? "the same side" : "mirrored north-south sides"} of the celestial equator, blending ${aObj.shortRole.toLowerCase()} with ${bObj.shortRole.toLowerCase()}.`,
+    (d, aObj, bObj) => `Matching vertical distance from the equator links ${d.aName} (${aObj.signName}) with ${d.bName} (${bObj.signName}), so ${aObj.shortRole.toLowerCase()} reinforces ${bObj.shortRole.toLowerCase()}.`,
+    (d, aObj, bObj) => `Even when zodiac degrees differ, ${d.aName} and ${d.bName} meet vertically in the sky, connecting ${aObj.shortRole.toLowerCase()} directly to ${bObj.shortRole.toLowerCase()}.`
+  ];
+
+  const declinationCards = (m.decAspects || []).slice(0, 6).map((d, i) => {
+    const aObj = profile.items[d.a] || profile.items.sun;
+    const bObj = profile.items[d.b] || profile.items.moon;
+    return {
+      id: `dec-card-${i + 1}`,
+      title: `${d.aName} & ${d.bName}`,
+      badge: d.isExactPrecision ? `Exact ${d.type}` : d.type,
+      pill: `${aObj.decLabel} / ${bObj.decLabel} (\u0394 ${d.orbText})`,
+      selectId: d.a,
+      body: decOpeners[i % decOpeners.length](d, aObj, bObj)
+    };
+  });
+
+  return {
+    overview,
+    chironCards,
+    saturnCards,
+    declinationCards
+  };
+}
+
+function hydrateCoupleSynastry(profileA, profileB, synastryBundle, relationshipContext = "romantic") {
+  const top = synastryBundle.synastryLinks[0];
+  if (profileA.relationshipMultisystem?.overview?.length) {
+    synastryBundle.overview = profileA.relationshipMultisystem.overview;
+  } else {
+    synastryBundle.overview = top
+      ? [
+          `Between {{PERSON_A}} and {{PERSON_B}}, the closest cross-chart connection links {{PERSON_A}}'s ${profileA.items[top.aNode].signName} ${profileA.items[top.aNode].name} with {{PERSON_B}}'s ${profileB.items[top.bNode].signName} ${profileB.items[top.bNode].name}.`,
+          `Comparing placements side by side highlights where mutual recognition lands effortlessly and where honest translation saves friction.`
+        ]
+      : [`Compare placements across both charts to see how your priorities and daily rhythms meet.`];
+  }
+
+  const contextTag = relationshipContext === "professional" ? "Working Together" : relationshipContext === "platonic" ? "In Friendship" : "Close Bond";
+
+  synastryBundle.synastryLinks.forEach((link, idx) => {
+    const itemA = profileA.items[link.aNode];
+    const itemB = profileB.items[link.bNode];
+    const meta = ASPECT_META[link.aspectType] || ASPECT_META.Conjunction;
+    link.tag = `${meta.friendlyTag} \u00B7 ${contextTag}`;
+    link.title = `${itemA.name} & ${itemB.name}: ${meta.friendlyTag} (${itemA.signName} / ${itemB.signName})`;
+
+    const leadVariants = [
+      `{{PERSON_A}}'s ${itemA.signName} ${itemA.name} meets {{PERSON_B}}'s ${itemB.signName} ${itemB.name} in a close ${link.aspectType.toLowerCase()}.`,
+      `Across the two charts, {{PERSON_A}}'s ${itemA.name} in ${itemA.signName} connects directly with {{PERSON_B}}'s ${itemB.name} in ${itemB.signName}.`,
+      `A tight ${link.aspectType.toLowerCase()} links {{PERSON_A}}'s ${itemA.signName} ${itemA.name} alongside {{PERSON_B}}'s ${itemB.signName} ${itemB.name}.`
+    ];
+    const followVariants = [
+      `Together, {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} and {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()} wake each other up immediately. ${meta.plainHint}`,
+      `${meta.plainHint} In everyday life, {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} trades clear signals with {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()}.`,
+      `Day to day, this ties {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} right into {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()}. ${meta.plainHint}`
+    ];
+
+    link.body = `${leadVariants[idx % leadVariants.length]} ${followVariants[idx % followVariants.length]}`;
+  });
+}
+
+function buildMagiCoupleReadings(profileA, profileB, mc) {
+  const tokName = raw => String(raw || "")
+    .replace(new RegExp(`^${escapeRx(profileA.name)}'s\\b`), "{{PERSON_A}}'s")
+    .replace(new RegExp(`^${escapeRx(profileB.name)}'s\\b`), "{{PERSON_B}}'s");
+
+  const polyAll = [...(mc.combinedGeoPolygons || []), ...(mc.combinedHelioPolygons || [])];
+  const overview = [
+    `Overlaying {{PERSON_A}} and {{PERSON_B}} under three-degree multi-dimensional geometry surfaces ${mc.chironLinks.length} supportive Chiron ${mc.chironLinks.length === 1 ? "alignment" : "alignments"} and ${polyAll.length} shared symmetrical ${polyAll.length === 1 ? "polygon" : "polygons"}.`,
+    `Cross-chart sky latitudes add ${mc.crossDec.length} north-south ${mc.crossDec.length === 1 ? "connection" : "connections"} while Saturn highlights where explicit communication keeps long-term trust steady.`
+  ];
+
+  const polygonCards = polyAll.slice(0, 5).map((p, i) => ({
+    id: `couple-poly-${i + 1}`,
+    title: `${p.name} (${p.frame === "helio" ? "Sun-Centered" : "Earth-Centered"})`,
+    badge: p.shortRole,
+    pill: `Avg \u0394 ${p.avgOrb}\u00B0`,
+    body: `${POLYGON_PROSE_BY_KIND[p.patternKind] || "Shared multi-planet symmetry uniting both charts."} Together, ${tokName(p.subtitle)} locks both people into coordinated rhythm.`
+  }));
+
+  const chironCards = (mc.chironLinks || []).slice(0, 6).map((c, i) => {
+    const base = CHIRON_PARTNER_PROSE[c.partnerId] || "Mutual trust and candid warmth land naturally between both charts.";
+    return {
+      id: `couple-chiron-${i + 1}`,
+      title: `${tokName(c.chironLabel)} + ${tokName(c.partnerName)}`,
+      badge: c.isExactPrecision ? "Exact Chiron Link" : "Chiron Alignment",
+      pill: `${c.type} \u00B7 ${c.orbText} \u00B7 ${c.dimension}`,
+      body: i % 2 === 0
+        ? `Linking ${tokName(c.chironLabel)} with ${tokName(c.partnerName)}: ${base.charAt(0).toLowerCase() + base.slice(1)}`
+        : `${base} Between ${tokName(c.chironLabel)} and ${tokName(c.partnerName)}, goodwill builds without forcing it.`
+    };
+  });
+
+  const saturnCards = (mc.saturnChecks || []).slice(0, 5).map((s, i) => {
+    const base = SATURN_PARTNER_PROSE[s.partnerId] || "Clear agreements and fair pacing keep pressure from turning into silent friction.";
+    return {
+      id: `couple-saturn-${i + 1}`,
+      title: `${tokName(s.saturnLabel)} & ${tokName(s.partnerName)}`,
+      badge: "Pacing & Candor Check",
+      pill: `${s.type} \u00B7 ${s.orbText} \u00B7 ${s.dimension}`,
+      body: i % 2 === 0
+        ? `Where ${tokName(s.saturnLabel)} meets ${tokName(s.partnerName)}, ${base.charAt(0).toLowerCase() + base.slice(1)}`
+        : `${base} Naming expectations early between ${tokName(s.saturnLabel)} and ${tokName(s.partnerName)} protects mutual respect.`
+    };
+  });
+
+  return {
+    overview,
+    polygonCards,
+    chironCards,
+    saturnCards
+  };
+}
+
+export function hydrateTransitReadings(transitBundle, profile, otherTransitBundle = null, otherProfile = null) {
+  if (!transitBundle) return null;
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const lun = transitBundle.lunation;
+  const nextLun = lun?.nextLunationSummary;
+
+  const moonSpot = !isMagi && transitBundle.moonHouse
+    ? ` through ${HOUSE_SHORT_SPOTS[transitBundle.moonHouse] || "daily life"}`
+    : "";
+  const rxNote = transitBundle.rxPlanets.length
+    ? `Retrograde motion is currently active for ${transitBundle.rxPlanets.join(", ")}, favoring review and careful follow-through.`
+    : `Every major planet is moving direct today, giving green-light momentum to straightforward plans.`;
+  const nextLunNote = nextLun
+    ? ` Next ${nextLun.kind} arrives ${nextLun.dateIso} in ${nextLun.signName}${nextLun.houseShort && !isMagi ? ` (${nextLun.houseShort.toLowerCase()})` : ""}.`
+    : "";
+
+  transitBundle.skySummary = [
+    `Under a ${lun.phaseName} Moon in ${transitBundle.moonSign}${moonSpot}, short-term focus tracks ${SIGNS.find(s => s.name === transitBundle.moonSign)?.el.toLowerCase() || "daily"} instincts.${nextLunNote}`,
+    rxNote
+  ];
+
+  const transitTargetClosers = [
+    (lead, role, sName, tName, arena) => `${lead} ${role} through ${sName} ${tName}${arena}.`,
+    (lead, role, sName, tName, arena) => `${lead} your ${tName} in ${sName} (${role}${arena}).`,
+    (lead, role, sName, tName, arena) => `With ${tName} placed in ${sName}${arena}, ${lead.charAt(0).toLowerCase() + lead.slice(1)} ${role}.`,
+    (lead, role, sName, tName, arena) => `Touching natal ${tName} (${sName}): ${lead.charAt(0).toLowerCase() + lead.slice(1)} ${role}${arena}.`,
+    (lead, role, sName, tName, arena) => `Across ${sName}, your ${tName} sees ${role} take priority${arena}.`,
+    (lead, role, sName, tName, arena) => `${lead} how ${tName} (${sName}) handles ${role}${arena}.`,
+    (lead, role, sName, tName, arena) => `Around ${role}, ${sName} and natal ${tName} feel this pass directly${arena}.`,
+    (lead, role, sName, tName, arena) => `${lead} everyday choices tied to ${tName} in ${sName}${arena}.`
+  ];
+
+  const motionHints = {
+    "Building": [
+      "Still tightening toward peak strength, so decisions made now carry forward momentum.",
+      "Approaching exact alignment over coming days, making early preparation worthwhile.",
+      "Gathering steam right now rather than fading out.",
+      "Moving closer to exact degree over the days ahead.",
+      "Steadily gaining focus as this pass builds."
+    ],
+    "Stationary Peak": [
+      "Hovering nearly motionless at full strength right now, marking a clear turning point.",
+      "Parked right at peak focus this week before gradually shifting gear.",
+      "Holding steady at maximum emphasis, asking for unhurried attention.",
+      "Pausing near exact alignment so key lessons sink in.",
+      "Standing right on the degree with concentrated weight."
+    ],
+    "Easing": [
+      "Now separating after peak pressure, letting you integrate lessons and clear the desk.",
+      "Gradually loosening its grip so practical follow-through replaces raw urgency.",
+      "Moving past the sharpest point into steadier territory.",
+      "Drifting wider day by day as the dust settles.",
+      "Stepping back from peak intensity so new habits stick."
+    ]
+  };
+
+  transitBundle.tier1Chapters.forEach((hit, idx) => {
+    const cleanTargetName = hit.nName.replace(/^Helio\s+/, "").replace(/\s*\([^)]*\)/g, "");
+    const targetItem = hit.dimension === "Heliocentric"
+      ? (profile.helioItems?.[hit.nId] || profile.items?.[hit.nId])
+      : profile.items?.[hit.nId];
+    const targetRole = targetItem?.shortRole?.toLowerCase() || cleanTargetName.toLowerCase();
+    const houseArena = !isMagi && hit.nHouse ? `, ${HOUSE_SHORT_SPOTS[hit.nHouse]}` : "";
+
+    const outerLead = TRANSIT_OUTER_PROSE[hit.tId]?.[hit.aspectType] || `Long-range focus gathers around`;
+    const mArr = motionHints[hit.motion] || motionHints.Building;
+    const mSentence = mArr[idx % mArr.length];
+    const moonCaveat = hit.approxMoon ? " (Moon timing reflects local noon.)" : "";
+    const closerFn = transitTargetClosers[idx % transitTargetClosers.length];
+
+    hit.readingTitle = `${hit.tName} ${hit.aspectType} Natal ${hit.nName}`;
+    hit.readingTag = hit.isChironSupport ? "Chiron Opening" : hit.isSaturnCheck ? "Saturn Reality Check" : hit.motion;
+    hit.pillCoords = `${hit.dimension} \u00B7 \u0394 ${hit.orbText}${hit.arcSummary ? ` \u00B7 ${hit.arcSummary}` : ""}`;
+    hit.readingBody = `${closerFn(outerLead, targetRole, hit.nSign, cleanTargetName, houseArena)} ${mSentence}${moonCaveat}`;
+  });
+
+  transitBundle.tier2Weather.forEach((hit, idx) => {
+    const cleanTargetName = hit.nName.replace(/^Helio\s+/, "");
+    const targetItem = hit.dimension === "Heliocentric"
+      ? (profile.helioItems?.[hit.nId] || profile.items?.[hit.nId])
+      : profile.items?.[hit.nId];
+    const targetRole = targetItem?.shortRole?.toLowerCase() || cleanTargetName.toLowerCase();
+    const innerLead = TRANSIT_INNER_PROSE[hit.tId] || `${hit.tName} brings brisk short-term motion to`;
+    const mArr = motionHints[hit.motion] || motionHints.Building;
+
+    hit.readingTitle = `${hit.tName} ${hit.aspectType} Natal ${hit.nName}`;
+    hit.readingTag = `${hit.motion} \u00B7 Short-Term`;
+    hit.pillCoords = `${hit.dimension} \u00B7 \u0394 ${hit.orbText}`;
+    hit.readingBody = `${innerLead} ${targetRole} via your ${hit.nSign} ${cleanTargetName}. ${mArr[(idx + 1) % mArr.length]}`;
+  });
+
+  if (otherTransitBundle && otherProfile) {
+    const topA = transitBundle.tier1Chapters[0];
+    const topB = otherTransitBundle.tier1Chapters[0];
+    const p1 = topA && topB
+      ? `Right now, {{PERSON_A}} is navigating ${topA.tName} ${topA.aspectType.toLowerCase()} natal ${topA.nName} while {{PERSON_B}} works through ${topB.tName} ${topB.aspectType.toLowerCase()} natal ${topB.nName}.`
+      : `Both charts are moving under the ${lun.phaseName} Moon in ${transitBundle.moonSign} on ${transitBundle.targetDateIso}.`;
+    const p2 = `Comparing active transit chapters side by side shows who is carrying heavier structural load this month and where an unhurried evening together helps most.`;
+
+    transitBundle.sharedWeek = {
+      headline: `Shared Sky Weather \u00B7 ${transitBundle.targetDateIso}`,
+      paragraphs: [p1, p2],
+      topA: transitBundle.tier1Chapters.slice(0, 3),
+      topB: otherTransitBundle.tier1Chapters.slice(0, 3)
+    };
+  }
+
+  return transitBundle;
+}
+
+function escapeRx(s) {
+  return String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

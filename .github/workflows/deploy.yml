@@ -32,8 +32,8 @@ jobs:
       - name: Run Zero-PII & Structural CI Gate
         run: python3 scripts/ci_gate.py
 
-      - name: Run Ephemeris & Synthesis Unit Tests
-        run: node --test tests/test_ephemeris.mjs
+      - name: Run Ephemeris, Magi Geometry, & Voice-Guard Unit Tests
+        run: node --test tests/test_ephemeris.mjs tests/test_v2_suite.mjs
 
       - name: Assemble clean static bundle
         run: |

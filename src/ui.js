@@ -1,88 +1,75 @@
-// Meridian UI Controller: Solo & Couple Modes, Interactive SVG Natal & Synastry Wheels,
-// Focus-Safe Setup Modal with Top-Level Name Field, Auto-Matching City Search,
-// Live Sun/Moon/Rising Preview, and Gemini 4 Hydrogen Progressive Synthesis.
+// Meridian v2 UI Controller:
+// Calm Tactile Editorial Hierarchy, Progressive Disclosure (Detail Drawer & CSS Grid Drawers),
+// Sliding Thumbs, Tactile Trait Explorers, Vector Wheels, Declination Ladder, Transits,
+// Lazy 32,500-City Search, and Offline Preloaded Bundle Support.
 
-import {
-  SIGNS,
-  computeBodies,
-  formatLon,
-  formatUtcOffset,
-  normalizeDeg,
-  resolveBirthUtc
-} from "./ephemeris.js";
-import { computeAnglesAndHouses, ordinalHouse } from "./houses.js";
-import {
-  ASPECT_META,
-  PLANET_IDS,
-  computeNatalAspects,
-  computeSynastryPairs,
-  detectSignaturePatterns
-} from "./patterns.js";
-import {
-  ENNEAGRAM_CORES,
-  INSTINCT_STACKS,
-  MBTI_TYPES,
-  WING_HINTS,
-  describeDriveHeadline,
-  describeMindHeadline,
-  describeTypologyBadge
-} from "./typology.js";
-import { matchBestCity, searchCities } from "./cities-search.js";
-import { applyBaselineSynthesis } from "./fallback-synthesis.js";
 import {
   decodeShareFragment,
   encodeShareFragment,
   fetchCoupleSynthesis,
-  fetchProfileSynthesis,
+  fetchPortraitSynthesis,
   interpolateNames,
   mergeAiCoupleData,
-  mergeAiProfileData
+  mergeAiPortraitData
 } from "./api.js";
-
-const STORAGE_KEY = "meridian_almanac_state_v2";
-const LEGACY_STORAGE_KEY = "meridian_almanac_state_v1";
-
-const ELEMENT_COLOR_VAR = {
-  Fire: "--fire",
-  Earth: "--earth",
-  Air: "--air",
-  Water: "--water"
-};
-
-const appData = {
-  chironTable: null,
-  cities: [],
-  samples: null
-};
-
-const state = {
-  mode: "solo", // "solo" | "couple"
-  activeSlot: "a", // "a" | "b"
-  isSamplePreview: true,
-  isSharedPreview: false,
-  tab: "wheel", // "wheel" | "houses" | "wiring" | "synastry"
-  selectedId: "sun",
-  pickerGroup: "planets",
-  aspectFilter: "patterns",
-  synastryId: "syn-1",
-  showKey: false,
-  theme: "night",
-  synthStatus: "ready", // "ready" | "weaving" | "ai_live" | "baseline"
-  inputA: null,
-  inputB: null,
-  profileA: null,
-  profileB: null,
-  synastry: null,
-  modalOpen: false,
-  modalMode: "solo",
-  modalSlot: "a",
-  draftA: null,
-  draftB: null,
-  modalError: "",
-  showMbtiHelper: false,
-  cityDropdownMatches: [],
-  cityHighlightIdx: 0
-};
+import { matchBestCity, searchCities } from "./cities-search.js";
+import {
+  MANUAL_TIMEZONE_GROUPS,
+  computeBodies,
+  computeHelioBodies,
+  findManualTimezoneOption,
+  resolveBirthUtc
+} from "./ephemeris.js";
+import { applyBaselineSynthesis, hydrateTransitReadings } from "./fallback-synthesis.js";
+import { computeAnglesAndHouses } from "./houses.js";
+import { GEO_BODY_IDS, HELIO_BODY_IDS, MAGI_ASPECT_META, buildMagiCoupleAnalysis } from "./magi.js";
+import { computeCrossPersonPairReading, computeSelfLayerCrossRef, listProfileActiveTraits } from "./multisystem.js";
+import { renderOnboardingScreen, setupOnboardingEvents, startOnboardingFlow } from "./onboarding-ui.js";
+import {
+  PASSPORT_STORAGE_KEY,
+  createEmptyProvenance,
+  hasAtLeastOneActiveMetric,
+  loadSavedPassport,
+  normalizeRelationshipContext,
+  parsePassportBackup,
+  serializePassportBackup
+} from "./passport.js";
+import { ASPECT_META, PLANET_IDS, QUINCUNX_HINT, computeSynastryPairs } from "./patterns.js";
+import {
+  LEGACY_STORAGE_KEY,
+  STORAGE_KEY,
+  appData,
+  buildAstronomicalProfile,
+  cleanBlankDraft,
+  ensureCitiesLoaded,
+  formatFriendlyTime,
+  persistState,
+  remapSelectionForModeChange,
+  resolveDisplayLabel,
+  state
+} from "./state.js";
+import { computePersonalTransits, formatLocalIsoDate, resolveTransitTargetDate } from "./transits.js";
+import {
+  ENNEAGRAM_CORES,
+  FUNCTION_META,
+  FUNCTION_PAIRS_GUIDE,
+  INSTINCT_DRIVE_META,
+  INSTINCT_STACKS,
+  JUDGING_FINDER_OPTIONS,
+  MBTI_TYPES,
+  PERCEIVING_FINDER_OPTIONS,
+  RELATIONSHIP_CONTEXTS,
+  SYSTEM_EXPLAINERS,
+  WING_HINTS,
+  buildCoupleCognitiveBridge,
+  matchTypesFromFunctionPair
+} from "./typology.js";
+import {
+  renderConcentricBiWheelSVG,
+  renderFoldedDeclinationScaleSVG,
+  renderNatalWheelSVG,
+  renderTransitTimelineSVG
+} from "./wheel-svg.js";
 
 function escHtml(str) {
   return String(str ?? "")
@@ -101,26 +88,8 @@ function cloneObj(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-export function cleanBlankDraft() {
-  return {
-    isSample: false,
-    label: "",
-    dateStr: "",
-    timeStr: "",
-    timeUnknown: false,
-    cityLabel: "",
-    cityResolved: false,
-    hasManualCoords: false,
-    lat: null,
-    lon: null,
-    ianaTz: "",
-    manualOffsetMinutes: null,
-    houseSystem: "placidus",
-    mbti: "",
-    ennCore: null,
-    ennWing: "",
-    instinct: ""
-  };
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
 function showToast(msg) {
@@ -130,192 +99,6 @@ function showToast(msg) {
   el.classList.remove("hidden");
   clearTimeout(showToast._timer);
   showToast._timer = setTimeout(() => el.classList.add("hidden"), 3400);
-}
-
-function resolveDisplayLabel(rawInput, mode, slot) {
-  const trimmed = String(rawInput?.label || "").trim();
-  if (trimmed) return trimmed;
-  if (mode === "solo") return "Your Chart";
-  return slot === "b" ? "Person 2" : "Person 1";
-}
-
-// Build complete astronomical profile object from user input
-function buildAstronomicalProfile(id, rawInput, mode) {
-  const Astronomy = window.Astronomy;
-  const resolved = resolveBirthUtc({
-    dateStr: rawInput.dateStr,
-    timeStr: rawInput.timeStr,
-    timeUnknown: rawInput.timeUnknown,
-    ianaTz: rawInput.ianaTz,
-    manualOffsetMinutes: rawInput.manualOffsetMinutes
-  });
-
-  const bodies = computeBodies(Astronomy, resolved.utcDate, appData.chironTable);
-  const houseBundle = computeAnglesAndHouses(Astronomy, resolved.utcDate, {
-    latDeg: Number(rawInput.lat) || 0,
-    lonEastDeg: Number(rawInput.lon) || 0,
-    houseSystem: rawInput.houseSystem || "placidus",
-    timeUnknown: Boolean(rawInput.timeUnknown),
-    bodies
-  });
-
-  const items = {
-    ...bodies,
-    asc: houseBundle.ascItem,
-    mc: houseBundle.mcItem
-  };
-
-  const aspects = computeNatalAspects(items);
-  const patterns = detectSignaturePatterns(items, houseBundle.houses, aspects);
-
-  const dateFmt = formatFriendlyDate(rawInput.dateStr);
-  const birthParts = [`Born ${dateFmt}`];
-  if (rawInput.timeUnknown) {
-    birthParts.push("Solar Whole-Sign Chart (birth time omitted)");
-    if (rawInput.cityLabel) birthParts.push(rawInput.cityLabel);
-  } else {
-    birthParts.push(`at ${formatFriendlyTime(rawInput.timeStr)} (${resolved.offsetLabel})`);
-    if (rawInput.cityLabel) {
-      birthParts.push(rawInput.cityLabel);
-    } else if (Number.isFinite(Number(rawInput.lat)) && Number.isFinite(Number(rawInput.lon))) {
-      birthParts.push(`${Number(rawInput.lat).toFixed(2)}\u00B0, ${Number(rawInput.lon).toFixed(2)}\u00B0`);
-    }
-  }
-
-  return {
-    id,
-    isSample: Boolean(rawInput.isSample),
-    name: resolveDisplayLabel(rawInput, mode, id),
-    shortBadge: describeTypologyBadge(rawInput.mbti, rawInput.ennCore, rawInput.ennWing, rawInput.instinct),
-    birth: birthParts.join(" \u00B7 "),
-    timeUnknown: Boolean(rawInput.timeUnknown),
-    effectiveHouseSystem: houseBundle.effectiveHouseSystem,
-    mbti: rawInput.mbti || "",
-    ennCore: rawInput.ennCore ? Number(rawInput.ennCore) : null,
-    ennWing: rawInput.ennWing || "",
-    instinct: rawInput.instinct || "",
-    mindHeadline: describeMindHeadline(rawInput.mbti),
-    driveHeadline: describeDriveHeadline(rawInput.ennCore, rawInput.ennWing, rawInput.instinct),
-    ascDeg: houseBundle.ascDeg,
-    mcDeg: houseBundle.mcDeg,
-    cusps: houseBundle.cusps,
-    items,
-    houses: houseBundle.houses,
-    aspects,
-    patterns,
-    wiringCards: []
-  };
-}
-
-function formatFriendlyDate(dateStr) {
-  const [y, m, d] = String(dateStr || "").split("-").map(Number);
-  if (!y || !m || !d) return dateStr || "";
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  return `${months[(m - 1) % 12]} ${d}, ${y}`;
-}
-
-function formatFriendlyTime(timeStr) {
-  if (!timeStr || !/^\d{1,2}:\d{2}$/.test(timeStr.trim())) return timeStr || "";
-  const [hRaw, mRaw] = timeStr.trim().split(":").map(Number);
-  const suffix = hRaw >= 12 ? "PM" : "AM";
-  const h12 = hRaw % 12 || 12;
-  return `${h12}:${String(mRaw).padStart(2, "0")} ${suffix}`;
-}
-
-let activeSynthRunId = 0;
-
-function recomputeChartsSync() {
-  state.profileA = buildAstronomicalProfile("a", state.inputA, state.mode);
-  if (state.mode === "couple" && state.inputB) {
-    state.profileB = buildAstronomicalProfile("b", state.inputB, "couple");
-    state.synastry = computeSynastryPairs(state.profileA, state.profileB);
-    applyBaselineSynthesis(state.profileA, state.profileB, state.synastry);
-    applyBaselineSynthesis(state.profileB, state.profileA, null);
-  } else {
-    state.mode = "solo";
-    state.activeSlot = "a";
-    if (state.tab === "synastry") state.tab = "wheel";
-    state.profileB = null;
-    state.synastry = null;
-    applyBaselineSynthesis(state.profileA, null, null);
-  }
-}
-
-async function recomputeAllAndSynthesize({ save = true } = {}) {
-  recomputeChartsSync();
-
-  if (save && !state.isSamplePreview && !state.isSharedPreview) {
-    persistState();
-  }
-
-  // Sample previews render immediately from deterministic baseline without burning Gemini quota
-  if (state.isSamplePreview) {
-    activeSynthRunId++;
-    state.synthStatus = "ready";
-    renderAll();
-    return;
-  }
-
-  const runId = ++activeSynthRunId;
-  state.synthStatus = "weaving";
-  renderAll();
-
-  try {
-    if (state.mode === "solo") {
-      const resA = await fetchProfileSynthesis(state.profileA);
-      if (runId !== activeSynthRunId) return;
-      if (resA.ok && resA.data) {
-        mergeAiProfileData(state.profileA, resA.data);
-        state.synthStatus = "ai_live";
-      } else {
-        state.synthStatus = "baseline";
-      }
-    } else {
-      const [resA, resB, resC] = await Promise.all([
-        fetchProfileSynthesis(state.profileA),
-        fetchProfileSynthesis(state.profileB),
-        fetchCoupleSynthesis(state.profileA, state.profileB, state.synastry)
-      ]);
-      if (runId !== activeSynthRunId) return;
-      let anyAi = false;
-      if (resA.ok && resA.data) {
-        mergeAiProfileData(state.profileA, resA.data);
-        anyAi = true;
-      }
-      if (resB.ok && resB.data) {
-        mergeAiProfileData(state.profileB, resB.data);
-        anyAi = true;
-      }
-      if (resC.ok && resC.data) {
-        mergeAiCoupleData(state.profileA, state.profileB, state.synastry, resC.data);
-        anyAi = true;
-      }
-      state.synthStatus = anyAi ? "ai_live" : "baseline";
-    }
-  } catch (_e) {
-    if (runId !== activeSynthRunId) return;
-    state.synthStatus = "baseline";
-  }
-
-  renderAll();
-}
-
-function persistState() {
-  if (state.isSamplePreview || state.isSharedPreview) return;
-  try {
-    const cleanInputB = state.inputB && !state.inputB.isSample ? state.inputB : null;
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        mode: state.mode,
-        theme: state.theme,
-        inputA: state.inputA,
-        inputB: cleanInputB
-      })
-    );
-  } catch (_e) {
-    // Ignore storage quota / private browsing errors
-  }
 }
 
 function canonicalInterp(txt) {
@@ -338,501 +121,1146 @@ function getOtherProfile() {
 }
 
 function resolveSelectedItem(profile, id) {
+  if (!profile || profile.isTypologyOnly || !profile.items) return null;
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const isHelio = isMagi && state.magiFrame === "helio";
+
+  if (isHelio) {
+    if (profile.helioItems?.[id]) return profile.helioItems[id];
+    const hp = (profile.magi?.helioPolygons || []).find(x => x.id === id);
+    if (hp) return hp;
+    return profile.helioItems?.earth || Object.values(profile.helioItems || {})[0];
+  }
+
   if (profile.items[id]) return profile.items[id];
-  const h = profile.houses.find(x => x.id === id);
-  if (h) return h;
-  const p = profile.patterns.find(x => x.id === id);
+  if (!isMagi) {
+    const h = profile.houses.find(x => x.id === id);
+    if (h) return h;
+  }
+  const polyPool = isMagi ? (profile.magi?.geoPolygons || []) : (profile.patterns || []);
+  const p = polyPool.find(x => x.id === id);
   if (p) return p;
   return profile.items.sun;
 }
 
-// SVG Coordinate Geometry
-function screenAngleDeg(lon, ascDeg) {
-  return normalizeDeg(180 - (lon - ascDeg));
+// ============================================================================
+// Motion & Persistent Overlay State + Choreography Helpers
+// ============================================================================
+
+let _lastNavSig = "";
+let _lastPickerSig = "";
+let _profilePopoverOpen = false;
+let _drawerOpen = false;
+let _drawerTriggerEl = null;
+const _openDrawers = new Set();
+
+function syncSlidingThumb(containerEl, activeSel, thumbClass) {
+  if (!containerEl) return;
+  const activeBtn = containerEl.querySelector(activeSel);
+  if (!activeBtn) return;
+  let thumb = containerEl.querySelector(`.${thumbClass}`);
+  if (!thumb) {
+    thumb = document.createElement("span");
+    thumb.className = thumbClass;
+    thumb.setAttribute("aria-hidden", "true");
+    containerEl.prepend(thumb);
+  }
+  const x = activeBtn.offsetLeft;
+  const w = activeBtn.offsetWidth;
+  if (w > 0) {
+    thumb.style.setProperty("--thumb-x", `${x}px`);
+    thumb.style.setProperty("--thumb-w", `${w}px`);
+    if (containerEl.getAttribute("data-thumb-ready") !== "1") {
+      requestAnimationFrame(() => containerEl.setAttribute("data-thumb-ready", "1"));
+    }
+  }
 }
 
-function polar(cx, cy, r, lon, ascDeg) {
-  const rad = (screenAngleDeg(lon, ascDeg) * Math.PI) / 180;
-  return {
-    x: cx + r * Math.cos(rad),
-    y: cy + r * Math.sin(rad)
-  };
+function syncAllSlidingThumbs() {
+  const desktopNav = document.getElementById("desktopTabsNav");
+  const mobileDock = document.getElementById("mobileBottomNav");
+  if (desktopNav) syncSlidingThumb(desktopNav, ".nav-pill-btn.active", "nav-sliding-thumb");
+  if (mobileDock) syncSlidingThumb(mobileDock, ".dock-tab-btn.active", "dock-sliding-thumb");
+  document.querySelectorAll("#appShell .seg-clean").forEach(seg => {
+    syncSlidingThumb(seg, ".seg-clean-btn.active", "seg-thumb");
+  });
 }
 
-function wedgePath(cx, cy, rIn, rOut, startLon, endLon, ascDeg) {
-  const span = normalizeDeg(endLon - startLon);
-  const largeArc = span > 180 ? 1 : 0;
-  const p1 = polar(cx, cy, rOut, startLon, ascDeg);
-  const p2 = polar(cx, cy, rOut, endLon, ascDeg);
-  const p3 = polar(cx, cy, rIn, endLon, ascDeg);
-  const p4 = polar(cx, cy, rIn, startLon, ascDeg);
-  return [
-    `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`,
-    `A ${rOut} ${rOut} 0 ${largeArc} 0 ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`,
-    `L ${p3.x.toFixed(2)} ${p3.y.toFixed(2)}`,
-    `A ${rIn} ${rIn} 0 ${largeArc} 1 ${p4.x.toFixed(2)} ${p4.y.toFixed(2)}`,
-    "Z"
-  ].join(" ");
+function swapWithCrossfade(el, nextHtml) {
+  if (!el) return;
+  el.innerHTML = nextHtml;
+  if (prefersReducedMotion()) return;
+  el.classList.remove("crossfade-swap");
+  void el.offsetWidth;
+  el.classList.add("crossfade-swap");
 }
 
-function computeDisplayPositions(planetItems) {
-  const list = planetItems.map(p => ({ id: p.id, lon: p.lon, dispLon: p.lon, trackR: 196 }));
-  list.sort((a, b) => a.lon - b.lon);
-  const minSep = 11.8;
-  for (let pass = 0; pass < 8; pass++) {
-    for (let i = 0; i < list.length; i++) {
-      const cur = list[i];
-      const nxt = list[(i + 1) % list.length];
-      const gap = normalizeDeg(nxt.dispLon - cur.dispLon);
-      if (gap < minSep) {
-        const push = (minSep - gap) / 2;
-        cur.dispLon = normalizeDeg(cur.dispLon - push);
-        nxt.dispLon = normalizeDeg(nxt.dispLon + push);
+function updateBodyScrollLock() {
+  document.body.style.overflow = state.modalOpen || _drawerOpen ? "hidden" : "";
+}
+
+function renderGridDrawer({ id, title, subtitle = "", badge = "", bodyHtml, open = false, surface = false }) {
+  const isOpen = open || _openDrawers.has(id);
+  return `
+    <div id="gd-${escAttr(id)}" class="grid-drawer ${surface ? "grid-drawer-surface" : ""} ${isOpen ? "is-open" : ""}" data-drawer-id="${escAttr(id)}">
+      <button type="button" data-action="toggle-grid-drawer" data-drawer-id="${escAttr(id)}" class="grid-drawer-trigger" aria-expanded="${isOpen ? "true" : "false"}">
+        <div style="min-width:0;">
+          <div class="grid-drawer-title">${escHtml(title)}</div>
+          ${subtitle ? `<div class="grid-drawer-meta">${escHtml(subtitle)}</div>` : ""}
+        </div>
+        <div class="flex-wrap-gap" style="gap:8px;flex-shrink:0;">
+          ${badge ? `<span class="tag-badge">${escHtml(badge)}</span>` : ""}
+          <span class="drawer-chevron" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="4 6 8 10 12 6" /></svg>
+          </span>
+        </div>
+      </button>
+      <div class="grid-drawer-body">
+        <div class="grid-drawer-inner">
+          <div class="grid-drawer-content">${bodyHtml}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function toggleGridDrawer(triggerBtn) {
+  const wrap = triggerBtn.closest(".grid-drawer");
+  if (!wrap) return;
+  const id = wrap.getAttribute("data-drawer-id") || "";
+  const nextOpen = !wrap.classList.contains("is-open");
+  wrap.classList.toggle("is-open", nextOpen);
+  triggerBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  if (id) {
+    if (nextOpen) _openDrawers.add(id);
+    else _openDrawers.delete(id);
+  }
+  if (nextOpen) {
+    requestAnimationFrame(() => syncAllSlidingThumbs());
+  }
+}
+
+function openDetailDrawer({ kicker = "", title = "", metaHtml = "", bodyHtml = "", footerHtml = "", triggerEl = null }) {
+  const root = document.getElementById("detailDrawerRoot");
+  if (!root) return;
+  _drawerTriggerEl = triggerEl || document.activeElement;
+  _drawerOpen = true;
+  closeProfilePopover({ silent: true });
+
+  root.innerHTML = `
+    <div class="drawer-backdrop" data-action="close-detail-drawer"></div>
+    <aside class="drawer-sheet" role="dialog" aria-modal="true" aria-labelledby="detailDrawerTitle">
+      <div class="drawer-header">
+        <div class="sheet-grabber" aria-hidden="true"></div>
+        <div class="flex-between" style="align-items:flex-start;">
+          <div style="min-width:0;">
+            ${kicker ? `<div class="kicker-upper" style="color:var(--accent);">${escHtml(kicker)}</div>` : ""}
+            <h2 id="detailDrawerTitle" class="editorial-serif" style="margin:3px 0 0;font-size:1.42rem;line-height:1.2;">${escHtml(title)}</h2>
+            ${metaHtml ? `<div class="meta-line" style="margin-top:6px;">${metaHtml}</div>` : ""}
+          </div>
+          <button id="detailDrawerCloseBtn" type="button" data-action="close-detail-drawer" class="btn-icon-circle" aria-label="Close detail sheet">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+          </button>
+        </div>
+      </div>
+      <div class="drawer-scroll-body stack-md">${bodyHtml}</div>
+      ${footerHtml ? `<div class="drawer-footer">${footerHtml}</div>` : ""}
+    </aside>
+  `;
+
+  root.setAttribute("aria-hidden", "false");
+  updateBodyScrollLock();
+  requestAnimationFrame(() => {
+    root.classList.add("is-open");
+    attachWheelTooltips();
+    document.getElementById("detailDrawerCloseBtn")?.focus({ preventScroll: true });
+  });
+}
+
+function closeDetailDrawer() {
+  const root = document.getElementById("detailDrawerRoot");
+  if (!root || !_drawerOpen) return;
+  _drawerOpen = false;
+  root.classList.remove("is-open");
+  root.setAttribute("aria-hidden", "true");
+  updateBodyScrollLock();
+  if (_drawerTriggerEl && typeof _drawerTriggerEl.focus === "function" && document.body.contains(_drawerTriggerEl)) {
+    _drawerTriggerEl.focus({ preventScroll: true });
+  }
+  _drawerTriggerEl = null;
+}
+
+// ============================================================================
+// Ephemeris & Synthesis Orchestration
+// ============================================================================
+
+function recomputeTransitsSync() {
+  const Astronomy = globalThis.Astronomy || window.Astronomy;
+  const targetDate = resolveTransitTargetDate(state.transitDateStr, { useNow: state.transitUseNow });
+  state.transitDateStr = formatLocalIsoDate(targetDate);
+
+  if (state.profileA && !state.profileA.isTypologyOnly) {
+    state.transitsA = computePersonalTransits(Astronomy, targetDate, state.profileA, appData.chironTable);
+  } else {
+    state.transitsA = null;
+  }
+  if (state.mode === "couple" && state.profileB && !state.profileB.isTypologyOnly) {
+    state.transitsB = computePersonalTransits(Astronomy, targetDate, state.profileB, appData.chironTable);
+    if (state.transitsA) {
+      hydrateTransitReadings(state.transitsA, state.profileA, state.transitsB, state.profileB);
+      hydrateTransitReadings(state.transitsB, state.profileB, state.transitsA, state.profileA);
+    } else {
+      hydrateTransitReadings(state.transitsB, state.profileB, null, null);
+    }
+  } else {
+    state.transitsB = null;
+    if (state.transitsA) {
+      hydrateTransitReadings(state.transitsA, state.profileA, null, null);
+    }
+  }
+}
+
+let activeSynthRunId = 0;
+
+function recomputeChartsSync() {
+  state.relationshipContext = normalizeRelationshipContext(state.relationshipContext);
+  state.profileA = buildAstronomicalProfile("a", state.inputA, state.mode, appData.chironTable);
+
+  if (state.mode === "couple" && state.inputB) {
+    if (!state.inputA.birthSkipped && !state.inputB.birthSkipped) {
+      state.inputB.houseSystem = state.inputA.houseSystem || "placidus";
+    }
+    state.profileB = buildAstronomicalProfile("b", state.inputB, "couple", appData.chironTable);
+    const bothHaveSky = !state.profileA.isTypologyOnly && !state.profileB.isTypologyOnly;
+    state.synastry = bothHaveSky ? computeSynastryPairs(state.profileA, state.profileB) : null;
+    state.magiCouple = bothHaveSky ? buildMagiCoupleAnalysis(state.profileA, state.profileB) : null;
+    applyBaselineSynthesis(state.profileA, state.profileB, state.synastry, state.magiCouple, state.relationshipContext);
+    applyBaselineSynthesis(state.profileB, state.profileA, null, null, state.relationshipContext);
+  } else {
+    state.mode = "solo";
+    state.activeSlot = "a";
+    if (state.tab === "synastry") state.tab = "wheel";
+    state.profileB = null;
+    state.synastry = null;
+    state.magiCouple = null;
+    applyBaselineSynthesis(state.profileA, null, null, null, state.relationshipContext);
+  }
+
+  const activeProf = getActiveProfile();
+  if (activeProf.isTypologyOnly && state.tab !== "synastry") {
+    state.tab = "wiring";
+  }
+  state.selectedId = remapSelectionForModeChange(
+    state.selectedId,
+    activeProf.effectiveHouseSystem,
+    state.magiFrame,
+    activeProf
+  );
+  if (activeProf.effectiveHouseSystem === "magi" && state.pickerGroup === "houses") {
+    state.pickerGroup = "planets";
+  }
+
+  const traitsA = listProfileActiveTraits(state.profileA);
+  if (!traitsA.some(t => t.key === state.selfCrossKeyA)) {
+    state.selfCrossKeyA = state.profileA.multisystem?.defaultSelfPair?.keyA || traitsA[0]?.key || "";
+  }
+  if (!traitsA.some(t => t.key === state.selfCrossKeyB)) {
+    state.selfCrossKeyB = state.profileA.multisystem?.defaultSelfPair?.keyB || traitsA[1]?.key || traitsA[0]?.key || "";
+  }
+  if (state.profileB) {
+    const traitsB = listProfileActiveTraits(state.profileB);
+    if (!traitsA.some(t => t.key === state.relCrossKeyA)) {
+      state.relCrossKeyA = state.profileA.relationshipMultisystem?.defaultRelPair?.keyA || traitsA[0]?.key || "";
+    }
+    if (!traitsB.some(t => t.key === state.relCrossKeyB)) {
+      state.relCrossKeyB = state.profileA.relationshipMultisystem?.defaultRelPair?.keyB || traitsB[0]?.key || "";
+    }
+  }
+
+  recomputeTransitsSync();
+}
+
+async function recomputeAllAndSynthesize({ save = true } = {}) {
+  recomputeChartsSync();
+
+  if (save && !state.isSharedPreview) {
+    persistState();
+  }
+
+  if (state.profileA?.isTypologyOnly) {
+    activeSynthRunId++;
+    state.synthStatus = "ready";
+    renderAll();
+    return;
+  }
+
+  const runId = ++activeSynthRunId;
+  state.synthStatus = "weaving";
+  renderAll();
+
+  try {
+    if (state.mode === "solo") {
+      const resA = await fetchPortraitSynthesis(state.profileA);
+      if (runId !== activeSynthRunId) return;
+      if (resA.ok && resA.data) {
+        mergeAiPortraitData(state.profileA, resA.data);
+        state.synthStatus = "ai_live";
+      } else {
+        state.synthStatus = "baseline";
       }
+    } else {
+      const [resA, resB, resC] = await Promise.all([
+        fetchPortraitSynthesis(state.profileA),
+        fetchPortraitSynthesis(state.profileB),
+        fetchCoupleSynthesis(state.profileA, state.profileB, state.synastry, state.magiCouple, state.relationshipContext)
+      ]);
+      if (runId !== activeSynthRunId) return;
+      let anyAi = false;
+      if (resA.ok && resA.data) {
+        mergeAiPortraitData(state.profileA, resA.data);
+        anyAi = true;
+      }
+      if (resB.ok && resB.data) {
+        mergeAiPortraitData(state.profileB, resB.data);
+        anyAi = true;
+      }
+      if (resC.ok && resC.data) {
+        mergeAiCoupleData(state.profileA, state.profileB, state.synastry, resC.data, state.magiCouple);
+        anyAi = true;
+      }
+      state.synthStatus = anyAi ? "ai_live" : "baseline";
     }
+  } catch (_e) {
+    if (runId !== activeSynthRunId) return;
+    state.synthStatus = "baseline";
   }
-  for (let i = 0; i < list.length; i++) {
-    const prev = list[(i - 1 + list.length) % list.length];
-    const cur = list[i];
-    if (normalizeDeg(cur.lon - prev.lon) < 7) {
-      cur.trackR = prev.trackR === 198 ? 168 : 198;
-    }
-  }
-  const map = {};
-  for (const item of list) map[item.id] = item;
-  return map;
+
+  renderAll();
 }
 
-// Render Header & Portrait Strip
+// ============================================================================
+// App Chrome Icons, Minimal Persistent Topbar & Profile Popover
+// ============================================================================
+
+const ELEMENT_COLOR_VAR = {
+  Fire: "--fire",
+  Earth: "--earth",
+  Air: "--air",
+  Water: "--water"
+};
+
+function navTabIconSvg(tabId) {
+  if (tabId === "wheel") {
+    return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="3.2" /><line x1="12" y1="3" x2="12" y2="8.8" /><line x1="12" y1="15.2" x2="12" y2="21" /><line x1="3" y1="12" x2="8.8" y2="12" /><line x1="15.2" y1="12" x2="21" y2="12" /></svg>`;
+  }
+  if (tabId === "wiring") {
+    return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z" /></svg>`;
+  }
+  if (tabId === "transits") {
+    return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.7 6.7 0 0 0 9.8 9.8z" /></svg>`;
+  }
+  if (tabId === "synastry") {
+    return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="12" r="5.5" /><circle cx="15" cy="12" r="5.5" /></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></svg>`;
+}
+
+function themeIconSvg(theme) {
+  if (theme === "night") {
+    return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><line x1="12" y1="2.5" x2="12" y2="5" /><line x1="12" y1="19" x2="12" y2="21.5" /><line x1="2.5" y1="12" x2="5" y2="12" /><line x1="19" y1="12" x2="21.5" y2="12" /><line x1="5.2" y1="5.2" x2="7" y2="7" /><line x1="17" y1="17" x2="18.8" y2="18.8" /><line x1="18.8" y1="5.2" x2="17" y2="7" /><line x1="7" y1="17" x2="5.2" y2="18.8" /></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8 8 0 1 1 9.8 3.5a6.5 6.5 0 0 0 10.7 10.7z" /></svg>`;
+}
+
+function buildCoreAnchorsList(p) {
+  const isMagi = p.effectiveHouseSystem === "magi";
+  const isTypoOnly = Boolean(p.isTypologyOnly);
+  const anchors = [];
+  if (!isTypoOnly && p.items?.sun) {
+    anchors.push(
+      { action: isMagi ? "inspect-geo-item" : "inspect-item", id: "sun", glyph: "\u2609\uFE0E", label: `${p.items.sun.signName} Sun` },
+      { action: isMagi ? "inspect-geo-item" : "inspect-item", id: "moon", glyph: "\u263D\uFE0E", label: `${p.items.moon.signName} Moon` }
+    );
+    if (isMagi) {
+      if (p.helioItems?.earth) {
+        anchors.push({ action: "inspect-helio-item", id: "earth", glyph: "\u2295\uFE0E", label: `${p.helioItems.earth.signName} Earth` });
+      }
+      anchors.push({ action: "inspect-geo-item", id: "chiron", glyph: "\u26B7\uFE0E", label: `${p.items.chiron.signName} Chiron` });
+    } else {
+      anchors.push({
+        action: "inspect-item",
+        id: "asc",
+        glyph: "\u2197",
+        label: p.timeUnknown ? `Solar ${p.items.sun.signName}` : `${p.items.asc.signName} Rising`
+      });
+    }
+  } else {
+    anchors.push({
+      action: "launch-onboarding-step",
+      id: "birth",
+      glyph: "+",
+      label: "Add Birth Sky"
+    });
+  }
+  return anchors;
+}
+
+function renderProfilePopoverContent() {
+  const root = document.getElementById("profilePopoverRoot");
+  if (!root) return;
+  const p = getActiveProfile();
+  const isTypoOnly = Boolean(p.isTypologyOnly);
+  const orbColorVar = !isTypoOnly && p.items?.sun
+    ? (ELEMENT_COLOR_VAR[p.items.sun.element] || "--accent")
+    : "--accent";
+  const initialChar = (p.name || "M").trim().slice(0, 1).toUpperCase();
+  const anchors = buildCoreAnchorsList(p);
+  const typoParts = [p.mbti, p.ennWing || (p.ennCore ? `Type ${p.ennCore}` : ""), p.instinct].filter(Boolean);
+
+  const previewBannerHtml = state.isSharedPreview
+    ? `<div class="onboarding-pill">
+        <span>Shared chart preview. Your saved profile stays untouched.</span>
+        <button type="button" data-action="launch-onboarding" class="btn-text-link">Create Yours &rarr;</button>
+      </div>`
+    : "";
+
+  const personSwitchHtml = state.mode === "couple" && state.profileB
+    ? `<div class="stack-xs">
+        <div class="kicker-upper">Active Chart</div>
+        <div class="seg-clean" style="width:100%;" role="group" aria-label="Switch Active Person">
+          <button type="button" data-action="switch-slot" data-slot="a" class="seg-clean-btn ${state.activeSlot === "a" ? "active" : ""}" style="flex:1;">
+            ${escHtml(state.profileA.name)}
+          </button>
+          <button type="button" data-action="switch-slot" data-slot="b" class="seg-clean-btn ${state.activeSlot === "b" ? "active" : ""}" style="flex:1;">
+            ${escHtml(state.profileB.name)}
+          </button>
+        </div>
+      </div>`
+    : "";
+
+  root.innerHTML = `
+    <div class="popover-scrim" data-action="close-profile-popover"></div>
+    <div class="profile-popover-panel stack-md" role="dialog" aria-modal="false" aria-label="Profile & Chart Controls">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+
+      ${previewBannerHtml}
+
+      <div class="flex-between" style="align-items:flex-start;">
+        <div class="flex-wrap-gap" style="gap:10px;min-width:0;flex-wrap:nowrap;">
+          <div class="profile-pill-avatar" style="width:36px;height:36px;font-size:0.95rem;--orb-tint:var(${orbColorVar});">${escHtml(initialChar)}</div>
+          <div style="min-width:0;">
+            <strong class="editorial-serif" style="font-size:1.15rem;display:block;line-height:1.2;">${escHtml(p.name)}</strong>
+            <div class="meta-line" style="font-size:0.75rem;">${escHtml(p.birth)}</div>
+          </div>
+        </div>
+        <button type="button" data-action="close-profile-popover" class="btn-icon-circle" style="width:30px;height:30px;" aria-label="Close menu">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+        </button>
+      </div>
+
+      <div class="popover-anchor-grid">
+        ${anchors.map(a => `
+          <button type="button" data-action="${a.action}" data-id="${a.id}" data-step="${a.id}" class="btn-quiet-sm">
+            <span style="color:var(--accent);">${a.glyph}</span>
+            <span>${escHtml(a.label)}</span>
+          </button>
+        `).join("")}
+        <button type="button" data-action="set-tab" data-tab="wiring" class="btn-quiet-sm">
+          <span>${typoParts.length ? escHtml(typoParts.join(" \u00B7 ")) : "Systems & Mind"}</span>
+        </button>
+      </div>
+
+      <div class="divider-top stack-sm">
+        <div class="stack-xs">
+          <div class="kicker-upper">Mode</div>
+          <div class="seg-clean" style="width:100%;" role="group" aria-label="Solo or Couple Mode">
+            <button type="button" data-action="set-mode" data-mode="solo" class="seg-clean-btn ${state.mode === "solo" ? "active" : ""}" style="flex:1;">Solo</button>
+            <button type="button" data-action="set-mode" data-mode="couple" class="seg-clean-btn ${state.mode === "couple" ? "active" : ""}" style="flex:1;">Two People</button>
+          </div>
+        </div>
+        ${personSwitchHtml}
+      </div>
+
+      <div class="divider-top flex-between">
+        <div class="flex-wrap-gap" style="gap:6px;">
+          <button type="button" data-action="open-modal" class="btn-primary" style="min-height:34px;padding:5px 14px;font-size:0.78rem;">
+            Settings
+          </button>
+          <button type="button" data-action="launch-onboarding" class="btn-quiet-sm">
+            Guided Setup
+          </button>
+        </div>
+        <button type="button" data-action="copy-share" class="btn-quiet-sm" title="Copy opt-in shareable chart link">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" />
+            <polyline points="16 6 12 2 8 6" />
+            <line x1="12" y1="2" x2="12" y2="15" />
+          </svg>
+          <span>Share</span>
+        </button>
+      </div>
+    </div>
+  `;
+
+  requestAnimationFrame(() => syncAllSlidingThumbs());
+}
+
+function openProfilePopover() {
+  const root = document.getElementById("profilePopoverRoot");
+  const btn = document.getElementById("profilePillBtn");
+  if (!root || !btn) return;
+  _profilePopoverOpen = true;
+  renderProfilePopoverContent();
+  root.setAttribute("aria-hidden", "false");
+  btn.setAttribute("aria-expanded", "true");
+  requestAnimationFrame(() => {
+    root.classList.add("is-open");
+    syncAllSlidingThumbs();
+  });
+}
+
+function closeProfilePopover({ silent = false } = {}) {
+  const root = document.getElementById("profilePopoverRoot");
+  const btn = document.getElementById("profilePillBtn");
+  if (!_profilePopoverOpen && !silent) return;
+  _profilePopoverOpen = false;
+  if (root) {
+    root.classList.remove("is-open");
+    root.setAttribute("aria-hidden", "true");
+  }
+  if (btn) {
+    btn.setAttribute("aria-expanded", "false");
+  }
+}
+
 function renderHeader() {
   const shell = document.getElementById("appShell");
   shell.setAttribute("data-theme", state.theme);
+  shell.setAttribute("data-view", state.viewMode);
+
+  const metaTheme = document.getElementById("themeColorMeta");
+  if (metaTheme) {
+    metaTheme.setAttribute("content", state.theme === "night" ? "#0B0C14" : "#F6F2E9");
+  }
+
+  const themeIconEl = document.getElementById("themeIcon");
+  if (themeIconEl) themeIconEl.innerHTML = themeIconSvg(state.theme);
+
+  if (state.viewMode === "onboarding" || !state.profileA) {
+    closeProfilePopover({ silent: true });
+    closeDetailDrawer();
+    return;
+  }
 
   const p = getActiveProfile();
-  const samplePrefix = state.isSamplePreview ? "Sample Chart \u00B7 " : state.isSharedPreview ? "Shared Chart \u00B7 " : "";
-  document.getElementById("headerBadge").textContent = `${samplePrefix}${p.name} \u00B7 ${p.shortBadge}`;
-  document.getElementById("birthSubtitle").textContent = p.birth;
+  const isMagi = p.effectiveHouseSystem === "magi";
+  const isTypoOnly = Boolean(p.isTypologyOnly);
 
-  const statusChip = document.getElementById("synthStatusChip");
-  if (state.synthStatus === "weaving") {
-    statusChip.textContent = "Updating Reading...";
-    statusChip.classList.remove("hidden");
-  } else {
-    statusChip.classList.add("hidden");
+  // Update minimal Profile Pill in place
+  const orbColorVar = !isTypoOnly && p.items?.sun
+    ? (ELEMENT_COLOR_VAR[p.items.sun.element] || "--accent")
+    : "--accent";
+  const initialChar = (p.name || "M").trim().slice(0, 1).toUpperCase();
+  const avatarEl = document.getElementById("profilePillAvatar");
+  const nameEl = document.getElementById("profilePillName");
+  const tagEl = document.getElementById("profilePillTag");
+  const pulseEl = document.getElementById("profilePillPulse");
+
+  if (avatarEl) {
+    avatarEl.textContent = initialChar;
+    avatarEl.style.setProperty("--orb-tint", `var(${orbColorVar})`);
+  }
+  if (nameEl) {
+    nameEl.textContent = state.mode === "couple" && state.profileB
+      ? `${state.profileA.name} & ${state.profileB.name}`
+      : p.name;
+  }
+  if (tagEl) {
+    if (state.isSharedPreview) {
+      tagEl.textContent = "Shared";
+      tagEl.classList.remove("hidden");
+    } else {
+      tagEl.textContent = "";
+      tagEl.classList.add("hidden");
+    }
+  }
+  if (pulseEl) {
+    pulseEl.classList.toggle("hidden", state.synthStatus !== "weaving");
   }
 
-  const sampleBanner = document.getElementById("sampleNoticeBanner");
-  if (sampleBanner) {
-    if (state.isSamplePreview) {
-      const sampleWho = state.mode === "couple" && state.profileB
-        ? `${state.profileA.name} & ${state.profileB.name}`
-        : p.name;
-      sampleBanner.innerHTML = `
-        <div>
-          <strong>Viewing historical sample (${escHtml(sampleWho)}).</strong>
-          Enter your own name, birth details, and personality type to generate your Meridian Almanac.
-        </div>
-        <button type="button" data-action="open-modal" class="almanac-pill-active ctrl-btn">Enter Your Chart</button>
-      `;
-      sampleBanner.classList.remove("hidden");
-    } else if (state.isSharedPreview) {
-      sampleBanner.innerHTML = `
-        <div>
-          <strong>Viewing a shared link.</strong>
-          Your saved browser chart stays untouched unless you open Birth &amp; Type and save changes.
-        </div>
-        <button type="button" data-action="open-modal" class="almanac-pill ctrl-btn">Build Your Own</button>
-      `;
-      sampleBanner.classList.remove("hidden");
-    } else {
-      sampleBanner.classList.add("hidden");
-      sampleBanner.innerHTML = "";
+  const tabs = isTypoOnly
+    ? [
+        { id: "wiring", desktopLabel: "Portrait & Mind", mobileLabel: "Portrait" },
+        { id: "synastry", desktopLabel: "Together", mobileLabel: "Together" }
+      ]
+    : [
+        { id: "wheel", desktopLabel: "Chart", mobileLabel: "Chart" },
+        { id: "wiring", desktopLabel: "Systems & Mind", mobileLabel: "Systems" },
+        { id: "transits", desktopLabel: "Sky & Transits", mobileLabel: "Sky" },
+        { id: "houses", desktopLabel: isMagi ? "3D Sky & Helio" : "Houses", mobileLabel: isMagi ? "3D Sky" : "Houses" },
+        { id: "synastry", desktopLabel: "Together", mobileLabel: "Together" }
+      ];
+
+  const tabSig = tabs.map(t => `${t.id}:${t.desktopLabel}`).join("|");
+  const desktopNav = document.getElementById("desktopTabsNav");
+  const mobileDock = document.getElementById("mobileBottomNav");
+
+  if (tabSig !== _lastNavSig) {
+    _lastNavSig = tabSig;
+    if (desktopNav) {
+      desktopNav.removeAttribute("data-thumb-ready");
+      desktopNav.innerHTML = `<span class="nav-sliding-thumb" aria-hidden="true"></span>` + tabs
+        .map(t => `
+          <button type="button" data-action="set-tab" data-tab="${t.id}" class="nav-pill-btn ${state.tab === t.id ? "active" : ""}" aria-current="${state.tab === t.id ? "page" : "false"}">
+            ${navTabIconSvg(t.id)}
+            <span>${escHtml(t.desktopLabel)}</span>
+          </button>
+        `)
+        .join("");
+    }
+    if (mobileDock) {
+      mobileDock.removeAttribute("data-thumb-ready");
+      mobileDock.innerHTML = `<span class="dock-sliding-thumb" aria-hidden="true"></span>` + tabs
+        .map(t => `
+          <button type="button" data-action="set-tab" data-tab="${t.id}" class="dock-tab-btn ${state.tab === t.id ? "active" : ""}" aria-current="${state.tab === t.id ? "page" : "false"}">
+            ${navTabIconSvg(t.id)}
+            <span class="dock-tab-label">${escHtml(t.mobileLabel)}</span>
+          </button>
+        `)
+        .join("");
+    }
+  } else {
+    if (desktopNav) {
+      desktopNav.querySelectorAll(".nav-pill-btn").forEach(btn => {
+        const active = btn.getAttribute("data-tab") === state.tab;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-current", active ? "page" : "false");
+      });
+    }
+    if (mobileDock) {
+      mobileDock.querySelectorAll(".dock-tab-btn").forEach(btn => {
+        const active = btn.getAttribute("data-tab") === state.tab;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-current", active ? "page" : "false");
+      });
     }
   }
 
-  document.getElementById("modeSoloBtn").className = `seg-btn ${state.mode === "solo" ? "active" : ""}`;
-  document.getElementById("modeCoupleBtn").className = `seg-btn ${state.mode === "couple" ? "active" : ""}`;
-
-  const switcherWrap = document.getElementById("personSwitcherWrap");
-  if (state.mode === "couple" && state.profileB) {
-    switcherWrap.classList.remove("hidden");
-    const pA = state.profileA;
-    const pB = state.profileB;
-    const subA = pA.timeUnknown ? pA.items.sun.signName : `${pA.items.sun.signName} / ${pA.items.asc.signName} Rising`;
-    const subB = pB.timeUnknown ? pB.items.sun.signName : `${pB.items.sun.signName} / ${pB.items.asc.signName} Rising`;
-    switcherWrap.innerHTML = `
-      <button type="button" data-action="switch-slot" data-slot="a" class="seg-btn ${state.activeSlot === "a" ? "active" : ""}">
-        ${escHtml(pA.name)} <span style="opacity:0.8;font-weight:400;">\u00B7 ${escHtml(subA)}</span>
-      </button>
-      <button type="button" data-action="switch-slot" data-slot="b" class="seg-btn ${state.activeSlot === "b" ? "active" : ""}">
-        ${escHtml(pB.name)} <span style="opacity:0.8;font-weight:400;">\u00B7 ${escHtml(subB)}</span>
-      </button>
-    `;
-  } else {
-    switcherWrap.classList.add("hidden");
-    switcherWrap.innerHTML = "";
+  if (_profilePopoverOpen) {
+    renderProfilePopoverContent();
   }
-
-  document.getElementById("themeIcon").textContent = state.theme === "night" ? "\u2600" : "\u263E";
-  document.getElementById("themeLabel").textContent = state.theme === "night" ? "Parchment" : "Night Sky";
-
-  const risingLabel = p.timeUnknown
-    ? `Solar Sign: ${p.items.sun.signName}`
-    : `Rising: ${p.items.asc.signLabel.split("(")[0].trim()}`;
-
-  document.getElementById("portraitStrip").innerHTML = `
-    <div class="big-three-row">
-      <span class="kicker-upper">Big Three</span>
-      <button type="button" data-action="inspect-item" data-id="asc" class="almanac-pill mini-pill">${escHtml(risingLabel)}</button>
-      <button type="button" data-action="inspect-item" data-id="sun" class="almanac-pill mini-pill">\u2609 Sun: ${escHtml(p.items.sun.signLabel.split("(")[0].trim())}</button>
-      <button type="button" data-action="inspect-item" data-id="moon" class="almanac-pill mini-pill">\u263D Moon: ${escHtml(p.items.moon.signLabel.split("(")[0].trim())}${p.timeUnknown ? " (\u00B16\u00B0)" : ""}</button>
-    </div>
-    <div class="typology-summary-row">
-      <div><strong style="color: var(--air);">Mind:</strong> <span>${escHtml(p.mindHeadline)}</span></div>
-      <div><strong style="color: var(--accent);">Drive:</strong> <span>${escHtml(p.driveHeadline)}</span></div>
-    </div>
-  `;
-
-  const tabs = [
-    { id: "wheel", label: "Interactive Chart" },
-    { id: "houses", label: "All 12 Houses" },
-    { id: "wiring", label: "Personality & Drives" }
-  ];
-  if (state.mode === "couple" && state.profileB) {
-    tabs.push({
-      id: "synastry",
-      label: `${state.profileA.name} & ${state.profileB.name} Together`
-    });
-  }
-
-  document.getElementById("tabsNav").innerHTML = tabs
-    .map(
-      t => `
-      <button type="button" data-action="set-tab" data-tab="${t.id}"
-        class="tab-btn ${state.tab === t.id ? "almanac-pill-active" : "almanac-pill"}">
-        ${escHtml(t.label)}
-      </button>
-    `
-    )
-    .join("");
 }
 
-function renderNatalWheelSVG(profile) {
-  const cx = 325;
-  const cy = 325;
-  const asc = profile.ascDeg;
-  const cusps = profile.cusps;
-  const selected = resolveSelectedItem(profile, state.selectedId);
-  const allAspects = profile.aspects;
+// ============================================================================
+// Tab 1: Chart (Interactive Wheel + Concise Whole Picture + Focused Placement)
+// ============================================================================
 
-  const focusNodes = new Set();
-  let focusHouseNum = null;
-  if (selected.kind === "planet" || selected.kind === "angle") {
-    focusNodes.add(selected.id);
-    focusHouseNum = selected.house;
-  } else if (selected.kind === "house") {
-    focusHouseNum = selected.num;
-    for (const occ of selected.occupants) focusNodes.add(occ);
-    focusNodes.add(selected.ruler);
-  } else if (selected.kind === "pattern") {
-    for (const n of selected.nodes) focusNodes.add(n);
-  }
+function renderWheelOptionsContent(profile, isMagi) {
+  const aspectBtns = [
+    { id: "patterns", label: "Key" },
+    { id: "all", label: "All" },
+    { id: "selected", label: "Selected" },
+    { id: "hide", label: "Off" }
+  ];
 
-  let zodiacSvg = "";
-  for (let s = 0; s < 12; s++) {
-    const startLon = s * 30;
-    const endLon = (s + 1) * 30;
-    const sign = SIGNS[s];
-    const colorVar = ELEMENT_COLOR_VAR[sign.el];
-    const path = wedgePath(cx, cy, 250, 294, startLon, endLon, asc);
-    const glyphPt = polar(cx, cy, 279, startLon + 15, asc);
-    const abbrPt = polar(cx, cy, 261, startLon + 15, asc);
-    zodiacSvg += `
-      <g class="wheel-sign"
-        data-tip-title="${escAttr(`${sign.glyph} ${sign.name} (${sign.mod} ${sign.el})`)}"
-        data-tip-meaning="${escAttr(sign.signHint)}"
-        data-tip-placement="${escAttr(`${startLon}\u00B0 to ${endLon}\u00B0 of the tropical zodiac`)}"
-        data-tip-hint="Click any house slice or planet inside this sign">
-        <path d="${path}" fill="color-mix(in srgb, var(${colorVar}) 14%, var(--surface))" stroke="var(--border)" stroke-width="1" />
-        <text x="${glyphPt.x.toFixed(1)}" y="${glyphPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-          fill="var(${colorVar})" font-size="15" font-weight="600">${sign.glyph}</text>
-        <text x="${abbrPt.x.toFixed(1)}" y="${abbrPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-          fill="var(--ink-muted)" font-size="8.5" font-weight="700" letter-spacing="0.5">${sign.abbr}</text>
-      </g>
-    `;
-  }
+  return `
+    <div class="tonal-surface stack-md" style="padding:16px 18px;">
+      <div class="stack-xs">
+        <div class="kicker-upper">Aspect Lines</div>
+        <div class="seg-clean">
+          ${aspectBtns.map(b => `
+            <button type="button" data-action="aspect-filter" data-filter="${b.id}"
+              class="seg-clean-btn ${state.aspectFilter === b.id ? "active" : ""}">
+              ${b.label}
+            </button>
+          `).join("")}
+        </div>
+      </div>
 
-  let ticksSvg = "";
-  for (let d = 0; d < 360; d += 5) {
-    const r1 = d % 30 === 0 ? 236 : d % 10 === 0 ? 242 : 246;
-    const p1 = polar(cx, cy, r1, d, asc);
-    const p2 = polar(cx, cy, 250, d, asc);
-    ticksSvg += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="var(--ink-muted)" stroke-opacity="${d % 30 === 0 ? 0.65 : 0.32}" stroke-width="${d % 30 === 0 ? 1.3 : 0.8}" />`;
-  }
+      ${renderGridDrawer({
+        id: "wheel-sys-guide",
+        title: "How Placidus, Whole-Sign & Magi Differ",
+        bodyHtml: `<div class="stack-xs" style="color:var(--ink-muted);font-size:0.82rem;line-height:1.55;">
+          <div><strong style="color:var(--ink);">Placidus:</strong> Uneven houses weighted by birth latitude and season (so an early degree sign can sit inside the neighboring house).</div>
+          <div><strong style="color:var(--ink);">Whole-Sign:</strong> Clean 30\u00B0 slices matching each zodiac sign one for one.</div>
+          <div><strong style="color:var(--ink);">Magi:</strong> House-free 3\u00B0 geometry, north-south Declinations, Sun-centered Helio positions, and Chiron links.</div>
+        </div>`
+      })}
 
-  let housesSvg = "";
-  for (let i = 0; i < 12; i++) {
-    const h = profile.houses[i];
-    const startLon = cusps[i];
-    const endLon = cusps[(i + 1) % 12];
-    const span = normalizeDeg(endLon - startLon);
-    const midLon = normalizeDeg(startLon + span / 2);
-    const isSelectedHouse = focusHouseNum === h.num;
-    const hasOcc = h.occupants.length > 0;
-    const fillCol = isSelectedHouse
-      ? "color-mix(in srgb, var(--accent) 20%, var(--surface))"
-      : hasOcc
-        ? "color-mix(in srgb, var(--accent) 6%, var(--surface))"
-        : "var(--surface)";
-    const strokeCol = isSelectedHouse ? "var(--accent)" : "var(--border)";
-    const strokeW = isSelectedHouse ? "1.9" : "1";
-    const path = wedgePath(cx, cy, 126, 236, startLon, endLon, asc);
-    const numPt = polar(cx, cy, 141, midLon, asc);
-    const isAngular = [1, 4, 7, 10].includes(h.num);
-    const cuspOut = polar(cx, cy, 250, startLon, asc);
-    const cuspIn = polar(cx, cy, 126, startLon, asc);
-    const occNames = h.occupants.length
-      ? "Holds " + h.occupants.map(oid => profile.items[oid].name).join(", ")
-      : "Unoccupied (flows via " + profile.items[h.ruler].name + ")";
+      ${renderGridDrawer({
+        id: "wheel-symbol-key",
+        title: "Symbol & Chord Color Key",
+        bodyHtml: `<div class="stack-xs">
+          <div class="cards-grid-2" style="gap:4px 10px;color:var(--ink-muted);font-size:0.76rem;">
+            <span>\u2609\uFE0E Sun \u00B7 Purpose</span><span>\u2295\uFE0E Earth \u00B7 Helio Base</span>
+            <span>\u263D\uFE0E Moon \u00B7 Instincts</span><span>\u263F\uFE0E Mercury \u00B7 Speech</span>
+            <span>\u2640\uFE0E Venus \u00B7 Taste</span><span>\u2642\uFE0E Mars \u00B7 Drive</span>
+            <span>\u2643\uFE0E Jupiter \u00B7 Reach</span><span>\u2644\uFE0E Saturn \u00B7 Standards</span>
+            <span>\u2645\uFE0E Uranus \u00B7 Autonomy</span><span>\u2646\uFE0E Neptune \u00B7 Vision</span>
+            <span>\u2647\uFE0E Pluto \u00B7 Depth</span><span>\u26B7\uFE0E Chiron \u00B7 Wisdom</span>
+          </div>
+          <div class="flex-wrap-gap" style="margin-top:8px;font-size:0.74rem;color:var(--ink-muted);">
+            <span style="color:var(--aspect-conj);">Gold: 0\u00B0</span>
+            <span style="color:var(--aspect-trine);">Green: 120\u00B0</span>
+            <span style="color:var(--aspect-sex);">Blue: 60\u00B0</span>
+            <span style="color:var(--aspect-sq);">Amber: 90\u00B0</span>
+            <span style="color:var(--aspect-opp);">Coral: 180\u00B0</span>
+            ${isMagi ? `<span style="color:var(--water);">Violet: 150\u00B0</span>` : ""}
+          </div>
+        </div>`
+      })}
+    </div>
+  `;
+}
 
-    housesSvg += `
-      <g class="wheel-wedge" data-action="select-item" data-id="${h.id}"
-        data-tip-title="${escAttr(`${h.name} \u00B7 ${h.shortLabel}`)}"
-        data-tip-meaning="${escAttr(h.arena)}"
-        data-tip-placement="${escAttr(`${h.cuspSign} \u00B7 ${occNames}`)}"
-        data-tip-hint="Click to read the full ${escAttr(h.name)} guide">
-        <path d="${path}" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${strokeW}" />
-        <line x1="${cuspIn.x.toFixed(1)}" y1="${cuspIn.y.toFixed(1)}" x2="${cuspOut.x.toFixed(1)}" y2="${cuspOut.y.toFixed(1)}"
-          stroke="${isAngular ? "var(--ink)" : "var(--border-strong)"}" stroke-width="${isAngular ? 1.8 : 1}" stroke-opacity="${isAngular ? 0.72 : 0.75}" />
-        <text x="${numPt.x.toFixed(1)}" y="${numPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-          fill="${isSelectedHouse ? "var(--accent)" : "var(--ink-muted)"}" font-size="11.5" font-weight="${isSelectedHouse ? "700" : "600"}">${h.num}</text>
-      </g>
-    `;
-  }
+function buildWheelPickerMarkup(profile, selected) {
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const isHelio = isMagi && state.magiFrame === "helio";
+  const activeItemsMap = isHelio ? profile.helioItems : profile.items;
+  const planetPickerIds = isHelio
+    ? HELIO_BODY_IDS
+    : isMagi || profile.timeUnknown
+      ? GEO_BODY_IDS
+      : [...PLANET_IDS, "asc", "mc"];
 
-  let aspectsSvg = "";
-  if (state.aspectFilter !== "hide") {
-    for (const asp of allAspects) {
-      const meta = ASPECT_META[asp.type];
-      const touchesSelected = focusNodes.has(asp.a) || focusNodes.has(asp.b);
-      const bothInPattern = selected.kind === "pattern" && focusNodes.has(asp.a) && focusNodes.has(asp.b);
-      const inTightSig = asp.orb <= 4.5;
-      if (state.aspectFilter === "patterns" && !inTightSig && !touchesSelected) continue;
-      if (state.aspectFilter === "selected" && !touchesSelected) continue;
+  const activePolys = isMagi
+    ? (isHelio ? profile.magi?.helioPolygons || [] : profile.magi?.geoPolygons || [])
+    : profile.patterns || [];
 
-      const itemA = profile.items[asp.a];
-      const itemB = profile.items[asp.b];
-      const pa = polar(cx, cy, 122, itemA.lon, asc);
-      const pb = polar(cx, cy, 122, itemB.lon, asc);
-      let opacity = 0.38;
-      let width = 1.2;
-      if (selected.kind === "pattern") {
-        opacity = bothInPattern ? 0.95 : 0.14;
-        width = bothInPattern ? 2.4 : 0.9;
-      } else if (focusNodes.size > 0) {
-        opacity = touchesSelected ? 0.94 : 0.16;
-        width = touchesSelected ? 2.1 : 0.9;
-      }
-      const nextTarget = selected.id === asp.a ? asp.b : asp.a;
-      aspectsSvg += `
-        <g class="wheel-aspect-hit" data-action="select-item" data-id="${nextTarget}"
-          data-tip-title="${escAttr(`${itemA.glyph} ${itemA.name} ${asp.type} ${itemB.glyph} ${itemB.name}`)}"
-          data-tip-meaning="${escAttr(meta.plainHint)}"
-          data-tip-placement="${escAttr(`Orb: ${asp.orbText} \u00B7 ${meta.friendlyTag}`)}"
-          data-tip-hint="Click to jump to ${escAttr(profile.items[nextTarget].name)}">
-          <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}"
-            stroke="var(${meta.colorVar})" stroke-opacity="${opacity}" stroke-width="${width}" ${meta.dash ? `stroke-dasharray="${meta.dash}"` : ""} />
-          <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}"
-            stroke="transparent" stroke-width="11" />
-        </g>
+  const pickerTabsHtml = isMagi
+    ? `<div class="seg-clean" style="width:100%;">
+        <button type="button" data-action="picker-group" data-group="planets" class="seg-clean-btn ${state.pickerGroup === "planets" ? "active" : ""}" style="flex:1;">${isHelio ? "Helio (10)" : "Placements (11)"}</button>
+        <button type="button" data-action="picker-group" data-group="patterns" class="seg-clean-btn ${state.pickerGroup === "patterns" ? "active" : ""}" style="flex:1;">Polygons (${activePolys.length})</button>
+      </div>`
+    : `<div class="seg-clean" style="width:100%;">
+        <button type="button" data-action="picker-group" data-group="planets" class="seg-clean-btn ${state.pickerGroup === "planets" ? "active" : ""}" style="flex:1;">Placements</button>
+        <button type="button" data-action="picker-group" data-group="houses" class="seg-clean-btn ${state.pickerGroup === "houses" ? "active" : ""}" style="flex:1;">Houses</button>
+        <button type="button" data-action="picker-group" data-group="patterns" class="seg-clean-btn ${state.pickerGroup === "patterns" ? "active" : ""}" style="flex:1;">Patterns</button>
+      </div>`;
+
+  let mobileChipsHtml = "";
+  let desktopRowsHtml = "";
+
+  if (state.pickerGroup === "planets") {
+    mobileChipsHtml = planetPickerIds.map(pid => {
+      const obj = activeItemsMap[pid];
+      if (!obj) return "";
+      const active = selected?.id === pid;
+      const shortName = pid === "asc" ? "Rising" : pid === "mc" ? "Midheaven" : obj.name;
+      return `
+        <button type="button" data-action="select-item" data-id="${pid}" class="placement-chip ${active ? "active" : ""}">
+          <span>${obj.glyph}</span>
+          <span>${escHtml(shortName)}</span>
+          <span class="placement-chip-sub">${escHtml(obj.signName)}</span>
+        </button>
       `;
-    }
-  }
+    }).join("");
 
-  const planetList = PLANET_IDS.map(k => profile.items[k]);
-  const dispMap = computeDisplayPositions(planetList);
-  let planetsSvg = "";
-  for (const pItem of planetList) {
-    const dInfo = dispMap[pItem.id];
-    const trueRim = polar(cx, cy, 236, pItem.lon, asc);
-    const innerTick = polar(cx, cy, 126, pItem.lon, asc);
-    const nodePt = polar(cx, cy, dInfo.trackR, dInfo.dispLon, asc);
-    const isFocused = focusNodes.has(pItem.id);
-    const isDirectlySelected = selected.id === pItem.id;
-    const nodeBg = isDirectlySelected
-      ? "var(--accent)"
-      : isFocused
-        ? "color-mix(in srgb, var(--accent) 26%, var(--surface))"
-        : "var(--surface)";
-    const nodeStroke = isDirectlySelected || isFocused ? "var(--accent)" : "var(--border-strong)";
-    const glyphColor = isDirectlySelected ? "var(--accent-ink)" : "var(--ink)";
-    const tipTitle = `${pItem.glyph} ${pItem.name}${pItem.rx ? " (Retrograde)" : ""} \u00B7 ${pItem.shortRole}`;
-
-    planetsSvg += `
-      <g class="wheel-node" data-action="select-item" data-id="${pItem.id}"
-        data-tip-title="${escAttr(tipTitle)}"
-        data-tip-meaning="${escAttr(pItem.roleHint)}"
-        data-tip-placement="${escAttr(`${pItem.signLabel} \u00B7 ${pItem.house}H`)}"
-        data-tip-hint="Click to open full reading">
-        <line x1="${trueRim.x.toFixed(1)}" y1="${trueRim.y.toFixed(1)}" x2="${nodePt.x.toFixed(1)}" y2="${nodePt.y.toFixed(1)}"
-          stroke="${isDirectlySelected ? "var(--accent)" : "var(--ink-muted)"}" stroke-opacity="${isDirectlySelected ? 0.92 : 0.48}" stroke-width="1.1" stroke-dasharray="2,2" />
-        <circle cx="${trueRim.x.toFixed(1)}" cy="${trueRim.y.toFixed(1)}" r="2.8" fill="var(--accent)" />
-        <circle cx="${innerTick.x.toFixed(1)}" cy="${innerTick.y.toFixed(1)}" r="2" fill="var(--ink-muted)" fill-opacity="0.45" />
-        ${isDirectlySelected ? `<circle cx="${nodePt.x.toFixed(1)}" cy="${nodePt.y.toFixed(1)}" r="21" fill="none" stroke="var(--accent)" stroke-opacity="0.45" stroke-width="2" />` : ""}
-        <circle cx="${nodePt.x.toFixed(1)}" cy="${nodePt.y.toFixed(1)}" r="22" fill="transparent" />
-        <circle cx="${nodePt.x.toFixed(1)}" cy="${nodePt.y.toFixed(1)}" r="${isDirectlySelected ? 16 : 14}"
-          fill="${nodeBg}" stroke="${nodeStroke}" stroke-width="${isDirectlySelected ? 2.2 : 1.4}" />
-        <text x="${nodePt.x.toFixed(1)}" y="${nodePt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-          fill="${glyphColor}" font-size="14.5" font-weight="600">${pItem.glyph}</text>
-        ${pItem.rx ? `<text x="${(nodePt.x + 11).toFixed(1)}" y="${(nodePt.y - 11).toFixed(1)}" fill="var(--fire)" font-size="9.5" font-weight="700">Rx</text>` : ""}
-      </g>
+    desktopRowsHtml = `
+      <div class="placement-index">
+        ${planetPickerIds.map(pid => {
+          const obj = activeItemsMap[pid];
+          if (!obj) return "";
+          const active = selected?.id === pid;
+          const shortName = pid === "asc" ? "Rising" : pid === "mc" ? "Midheaven" : obj.name;
+          const degShort = `${Math.floor(obj.lon % 30)}\u00B0 ${obj.signName}`;
+          const rightCoord = isHelio
+            ? `${degShort} (${obj.hlatLabel})`
+            : isMagi
+              ? `${degShort} (${obj.decLabel})`
+              : `${degShort}${obj.house ? ` \u00B7 House ${obj.house}` : ""}`;
+          return `
+            <button type="button" data-action="select-item" data-id="${pid}" class="placement-row ${active ? "active" : ""}">
+              <span>${obj.glyph} ${escHtml(shortName)}${obj.rx ? " <small style='color:var(--fire);'>Rx</small>" : ""}</span>
+              <span class="placement-coord">${escHtml(rightCoord)}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
     `;
-  }
-
-  let anglesSvg = "";
-  if (!profile.timeUnknown) {
-    const ascItem = profile.items.asc;
-    const mcItem = profile.items.mc;
-    const dscLon = normalizeDeg(ascItem.lon + 180);
-    const icLon = normalizeDeg(mcItem.lon + 180);
-    const angles = [
-      { target: "asc", label: "ASC", lon: ascItem.lon, title: `Ascendant (Rising) \u00B7 ${ascItem.signLabel}`, meaning: ascItem.roleHint, placement: "1st House Horizon" },
-      { target: "house-7", label: "DSC", lon: dscLon, title: `Descendant \u00B7 ${formatLon(dscLon)}`, meaning: "The partnership horizon across from your Rising sign.", placement: "7th House Horizon" },
-      { target: "mc", label: "MC", lon: mcItem.lon, title: `Midheaven (MC) \u00B7 ${mcItem.signLabel}`, meaning: mcItem.roleHint, placement: "Meridian Peak" },
-      { target: "house-4", label: "IC", lon: icLon, title: `Imum Coeli (IC) \u00B7 ${formatLon(icLon)}`, meaning: "Home roots, private sanctuary, and personal foundation.", placement: "4th House Anchor" }
-    ];
-    for (const ang of angles) {
-      const pt = polar(cx, cy, 310, ang.lon, asc);
-      const rimPt = polar(cx, cy, 294, ang.lon, asc);
-      const isSel = selected.id === ang.target;
-      anglesSvg += `
-        <g class="wheel-node" data-action="select-item" data-id="${ang.target}"
-          data-tip-title="${escAttr(ang.title)}"
-          data-tip-meaning="${escAttr(ang.meaning)}"
-          data-tip-placement="${escAttr(ang.placement)}"
-          data-tip-hint="Click to inspect">
-          <line x1="${rimPt.x.toFixed(1)}" y1="${rimPt.y.toFixed(1)}" x2="${pt.x.toFixed(1)}" y2="${pt.y.toFixed(1)}" stroke="var(--ink)" stroke-width="1.5" stroke-opacity="0.7" />
-          <rect x="${(pt.x - 18).toFixed(1)}" y="${(pt.y - 10).toFixed(1)}" width="36" height="20" rx="6"
-            fill="${isSel ? "var(--accent)" : "var(--surface-soft)"}" stroke="${isSel ? "var(--accent)" : "var(--border-strong)"}" stroke-width="1.1" />
-          <text x="${pt.x.toFixed(1)}" y="${pt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-            fill="${isSel ? "var(--accent-ink)" : "var(--ink)"}" font-size="10.5" font-weight="700">${ang.label}</text>
-        </g>
+  } else if (state.pickerGroup === "houses" && !isMagi) {
+    mobileChipsHtml = profile.houses.map(h => {
+      const active = selected?.id === h.id;
+      return `
+        <button type="button" data-action="select-item" data-id="${h.id}" class="placement-chip ${active ? "active" : ""}">
+          <span>${escHtml(h.name)}</span>
+          <span class="placement-chip-sub">${escHtml(h.shortLabel)}</span>
+        </button>
       `;
-    }
+    }).join("");
+
+    desktopRowsHtml = `
+      <div class="placement-index">
+        ${profile.houses.map(h => {
+          const active = selected?.id === h.id;
+          const occLabel = h.occupants.length
+            ? h.occupants.map(oid => profile.items[oid]?.name).filter(Boolean).join(", ")
+            : h.cuspSign;
+          return `
+            <button type="button" data-action="select-item" data-id="${h.id}" class="placement-row ${active ? "active" : ""}">
+              <span>${escHtml(h.name)} \u00B7 ${escHtml(h.shortLabel)}</span>
+              <span class="placement-coord">${escHtml(occLabel)}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `;
+  } else {
+    mobileChipsHtml = activePolys.length
+      ? activePolys.map(pat => {
+          const active = selected?.id === pat.id;
+          return `
+            <button type="button" data-action="select-item" data-id="${pat.id}" class="placement-chip ${active ? "active" : ""}">
+              <span>${pat.glyph || "\u25B3\uFE0E"}</span>
+              <span>${escHtml(pat.name)}</span>
+            </button>
+          `;
+        }).join("")
+      : `<div class="quiet-note" style="font-size:0.8rem;">No symmetrical polygons within strict 3\u00B0 orb in this frame.</div>`;
+
+    desktopRowsHtml = activePolys.length
+      ? `<div class="placement-index">
+          ${activePolys.map(pat => {
+            const active = selected?.id === pat.id;
+            return `
+              <button type="button" data-action="select-item" data-id="${pat.id}" class="placement-row ${active ? "active" : ""}">
+                <span>${pat.glyph || "\u25B3\uFE0E"} ${escHtml(pat.name)}</span>
+                <span class="placement-coord">${escHtml(pat.shortRole)}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>`
+      : `<div class="quiet-note" style="font-size:0.8rem;">No symmetrical polygons within strict 3\u00B0 orb in this frame.</div>`;
   }
 
   return `
-    <svg viewBox="0 0 650 650" class="wheel-svg" role="img" aria-label="${escAttr(profile.name)} Natal Chart Wheel">
-      <circle cx="${cx}" cy="${cy}" r="294" fill="var(--surface)" stroke="var(--border)" stroke-width="1.2" />
-      ${zodiacSvg}
-      ${ticksSvg}
-      ${housesSvg}
-      <circle cx="${cx}" cy="${cy}" r="126" fill="var(--bg)" stroke="var(--border-strong)" stroke-width="1.2" />
-      ${aspectsSvg}
-      ${planetsSvg}
-      ${anglesSvg}
-    </svg>
+    ${pickerTabsHtml}
+    <div id="mobilePlacementStrip" class="mobile-placement-strip" role="list">${mobileChipsHtml}</div>
+    <div id="desktopPlacementList" class="desktop-placement-list">${desktopRowsHtml}</div>
   `;
 }
 
+function renderWholePictureStrip(profile) {
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const lead = (profile.overviewPortrait || [])[0] || "";
+  const braidChips = (profile.multisystem?.braidCards || []).slice(0, 2);
+  if (!lead) return `<div id="overviewPortraitMount" class="overview-order"></div>`;
+
+  return `
+    <section id="overviewPortraitMount" class="whole-picture-strip overview-order stack-sm">
+      <div class="flex-between">
+        <div class="kicker-upper" style="color:var(--accent);">Whole Picture</div>
+        <span class="tag-badge">${isMagi ? "Magi 3D & Helio" : escHtml(profile.effectiveHouseSystem)}</span>
+      </div>
+      <div class="reading-prose" style="font-size:0.96rem;">
+        <p>${interp(lead)}</p>
+      </div>
+      <div class="flex-between">
+        <div class="flex-wrap-gap">
+          ${braidChips.map(b => `<span class="tag-badge tag-accent">${escHtml(b.title)}</span>`).join("")}
+        </div>
+        <button type="button" data-action="open-whole-portrait-drawer" class="btn-text-link" style="font-size:0.8rem;">
+          Read full portrait &rarr;
+        </button>
+      </div>
+    </section>
+  `;
+}
+
+function openWholePortraitDrawer(triggerEl) {
+  const profile = getActiveProfile();
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const bodyHtml = `
+    ${isMagi && profile.magi?.moonApproxNote
+      ? `<div class="quiet-note">${escHtml(profile.magi.moonApproxNote)}</div>`
+      : ""}
+    <div class="reading-prose">
+      ${(profile.overviewPortrait || []).map(pr => `<p>${interp(pr)}</p>`).join("")}
+    </div>
+    ${(profile.multisystem?.braidCards || []).length
+      ? `<div class="hairline-section stack-sm">
+          <div class="kicker-upper" style="color:var(--accent);">Integration Themes</div>
+          ${profile.multisystem.braidCards.map(b => `
+            <div class="chapter-row stack-xs">
+              <strong class="editorial-serif" style="font-size:1.06rem;">${escHtml(b.title)}</strong>
+              <p style="margin:0;font-size:0.92rem;line-height:1.58;color:var(--ink-muted);">${interp(b.body)}</p>
+            </div>
+          `).join("")}
+        </div>`
+      : ""}
+  `;
+  openDetailDrawer({
+    kicker: isMagi ? "Magi 3D & Helio" : `${profile.effectiveHouseSystem} Portrait`,
+    title: `${profile.name}'s Whole Picture`,
+    metaHtml: escHtml(profile.birth),
+    bodyHtml,
+    footerHtml: `<button type="button" data-action="jump-to-wiring-from-drawer" class="btn-quiet-sm">Explore Systems &amp; Mind &rarr;</button>`,
+    triggerEl
+  });
+}
+
+function renderWheelTab(profile) {
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const isHelio = isMagi && state.magiFrame === "helio";
+  const selected = resolveSelectedItem(profile, state.selectedId);
+  _lastPickerSig = `${profile.id}:${profile.effectiveHouseSystem}:${state.magiFrame}:${state.pickerGroup}`;
+
+  const sysOptions = profile.timeUnknown
+    ? [
+        { id: "placidus", label: "Solar", active: !isMagi },
+        { id: "magi", label: "Magi", active: isMagi }
+      ]
+    : [
+        { id: "placidus", label: "Placidus", active: profile.effectiveHouseSystem === "placidus" },
+        { id: "whole-sign", label: "Whole-Sign", active: profile.effectiveHouseSystem === "whole-sign" },
+        { id: "magi", label: "Magi", active: isMagi }
+      ];
+
+  return `
+    <div class="wheel-layout">
+      <aside id="wheelColumn" class="sticky-col almanac-card pad-card stack-md">
+        <div class="wheel-topbar">
+          <div class="seg-clean" role="group" aria-label="Chart System">
+            ${sysOptions.map(opt => `
+              <button type="button" data-action="set-chart-system" data-sys="${opt.id}"
+                class="seg-clean-btn ${opt.active ? "active" : ""}">
+                ${escHtml(opt.label)}
+              </button>
+            `).join("")}
+          </div>
+
+          <div class="flex-wrap-gap" style="gap:6px;">
+            ${isMagi
+              ? `<div class="seg-clean" role="group" aria-label="Geocentric or Heliocentric Frame">
+                  <button type="button" data-action="set-magi-frame" data-frame="geo" class="seg-clean-btn ${!isHelio ? "active" : ""}">Geo</button>
+                  <button type="button" data-action="set-magi-frame" data-frame="helio" class="seg-clean-btn ${isHelio ? "active" : ""}">Helio</button>
+                </div>`
+              : ""}
+            <button type="button" data-action="toggle-wheel-options" class="btn-quiet-sm" aria-expanded="${state.showWheelOptions ? "true" : "false"}">
+              Options ${state.showWheelOptions ? "\u25B4" : "\u25BE"}
+            </button>
+          </div>
+        </div>
+
+        <div id="wheelOptionsDrawer" class="grid-drawer ${state.showWheelOptions ? "is-open" : ""}" style="border-top:none;">
+          <div class="grid-drawer-body">
+            <div class="grid-drawer-inner">
+              <div id="wheelOptionsMount" style="padding-bottom:6px;">${renderWheelOptionsContent(profile, isMagi)}</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="wheelStage" style="position:relative;">
+          <div id="wheelStageMount">${renderNatalWheelSVG(profile, { selected, aspectFilter: state.aspectFilter, magiFrame: state.magiFrame })}</div>
+          <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+        </div>
+
+        <div id="wheelPickerMount" class="divider-top stack-sm">
+          ${buildWheelPickerMarkup(profile, selected)}
+        </div>
+      </aside>
+
+      <div class="readings-column">
+        ${renderWholePictureStrip(profile)}
+        <div id="inspectorMount" class="inspector-order">${renderInspector(profile, selected)}</div>
+      </div>
+    </div>
+  `;
+}
+
+function updateWheelSelectionInPlace() {
+  if (state.tab !== "wheel") {
+    renderAll();
+    return;
+  }
+  const profile = getActiveProfile();
+  const selected = resolveSelectedItem(profile, state.selectedId);
+  const wheelMount = document.getElementById("wheelStageMount");
+  const pickerMount = document.getElementById("wheelPickerMount");
+  const inspectorMount = document.getElementById("inspectorMount");
+  const optsDrawer = document.getElementById("wheelOptionsDrawer");
+  const optsMount = document.getElementById("wheelOptionsMount");
+  const optsBtn = document.querySelector("[data-action='toggle-wheel-options']");
+
+  if (!wheelMount || !pickerMount || !inspectorMount) {
+    renderAll();
+    return;
+  }
+
+  wheelMount.innerHTML = renderNatalWheelSVG(profile, {
+    selected,
+    aspectFilter: state.aspectFilter,
+    magiFrame: state.magiFrame
+  });
+
+  const nextPickerSig = `${profile.id}:${profile.effectiveHouseSystem}:${state.magiFrame}:${state.pickerGroup}`;
+  if (nextPickerSig !== _lastPickerSig) {
+    _lastPickerSig = nextPickerSig;
+    pickerMount.innerHTML = buildWheelPickerMarkup(profile, selected);
+  } else {
+    pickerMount.querySelectorAll(".placement-chip, .placement-row").forEach(btn => {
+      btn.classList.toggle("active", btn.getAttribute("data-id") === selected?.id);
+    });
+  }
+
+  if (optsDrawer) {
+    optsDrawer.classList.toggle("is-open", Boolean(state.showWheelOptions));
+  }
+  if (optsBtn) {
+    optsBtn.textContent = `Options ${state.showWheelOptions ? "\u25B4" : "\u25BE"}`;
+    optsBtn.setAttribute("aria-expanded", state.showWheelOptions ? "true" : "false");
+  }
+  if (optsMount && state.showWheelOptions) {
+    optsMount.innerHTML = renderWheelOptionsContent(profile, profile.effectiveHouseSystem === "magi");
+  }
+
+  swapWithCrossfade(inspectorMount, renderInspector(profile, selected));
+
+  const activeChip = pickerMount.querySelector(".placement-chip.active");
+  if (activeChip && typeof activeChip.scrollIntoView === "function") {
+    activeChip.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", inline: "center", block: "nearest" });
+  }
+  attachWheelTooltips();
+  requestAnimationFrame(() => syncAllSlidingThumbs());
+}
+
 function renderInspector(profile, selected) {
+  if (!selected) return "";
   const other = getOtherProfile();
   const selfName = profile.name;
+  const isMagi = profile.effectiveHouseSystem === "magi";
+  const isHelio = isMagi && state.magiFrame === "helio";
+  const itemsPool = isHelio ? profile.helioItems : profile.items;
   const interp = txt => escHtml(canonicalInterp(txt));
 
   const itemAspects = selected.kind === "planet"
-    ? profile.aspects.filter(a => a.a === selected.id || a.b === selected.id)
+    ? (isMagi
+        ? (isHelio ? profile.magi?.helioAspects || [] : profile.magi?.geoAspects || [])
+        : profile.aspects || []
+      ).filter(a => a.a === selected.id || a.b === selected.id)
+    : [];
+
+  const decLinks = isMagi && !isHelio && selected.kind === "planet"
+    ? (profile.magi?.decAspects || []).filter(d => d.a === selected.id || d.b === selected.id)
     : [];
 
   let kickerText = "";
+  let metaLineHtml = "";
   let whatItMeans = "";
-  let metaChips = "";
+
   if (selected.kind === "planet" || selected.kind === "angle") {
-    const houseObj = profile.houses.find(h => h.num === selected.house) || profile.houses[0];
-    kickerText = `${escHtml(selfName)}'s Chart \u00B7 ${selected.kind === "angle" ? "Meridian Angle" : "Planet"} \u00B7 ${escHtml(selected.shortRole)}`;
+    kickerText = `${isHelio ? "Sun-Centered Placement" : selected.kind === "angle" ? "Chart Angle" : "Planetary Placement"} \u00B7 ${selected.shortRole}`;
     whatItMeans = escHtml(selected.roleHint);
-    metaChips = `
-      <span class="almanac-soft mini-pill" style="border-radius:9999px;">${escHtml(selected.signLabel)}</span>
-      <button type="button" data-action="select-item" data-id="${houseObj.id}" class="almanac-pill mini-pill">
-        ${escHtml(houseObj.name)}: ${escHtml(houseObj.shortLabel)}
-      </button>
-      <span class="almanac-soft mini-pill" style="border-radius:9999px;color:var(--ink-muted);">${escHtml(selected.element)} \u00B7 ${escHtml(selected.modality)}</span>
-      ${selected.rx ? `<span class="mini-pill" style="border-radius:9999px;color:var(--fire);border:1px solid var(--fire);">Retrograde</span>` : ""}
-    `;
+
+    if (isMagi) {
+      const vertText = isHelio
+        ? `Orbital Lat ${selected.hlatLabel}`
+        : `Declination ${selected.decLabel}${selected.isOutOfBounds ? " (Out of Bounds)" : ""}`;
+      metaLineHtml = `
+        <span>${escHtml(selected.signLabel)}</span>
+        <span> \u00B7 </span>
+        <button type="button" data-action="set-tab" data-tab="houses" class="inline-anchor-btn" style="font-size:0.84rem;">${escHtml(vertText)}</button>
+        <span> \u00B7 ${escHtml(selected.element)} ${escHtml(selected.modality)}</span>
+      `;
+    } else {
+      const houseObj = profile.houses.find(h => h.num === selected.house) || profile.houses[0];
+      metaLineHtml = `
+        <span>${escHtml(selected.signLabel)}</span>
+        ${houseObj ? `<span> \u00B7 </span><button type="button" data-action="select-item" data-id="${houseObj.id}" class="inline-anchor-btn" style="font-size:0.84rem;">${escHtml(houseObj.name)} (${escHtml(houseObj.shortLabel)})</button>` : ""}
+        <span> \u00B7 ${escHtml(selected.element)} ${escHtml(selected.modality)}</span>
+      `;
+    }
   } else if (selected.kind === "house") {
-    const rulerItem = profile.items[selected.ruler];
-    kickerText = `${escHtml(selfName)}'s Chart \u00B7 ${escHtml(selected.name)} \u00B7 ${escHtml(selected.shortLabel)}`;
+    const rulerItem = profile.items[selected.ruler] || profile.items.sun;
+    kickerText = `House Arena \u00B7 ${selected.shortLabel}`;
     whatItMeans = escHtml(selected.arena);
-    const occHtml = selected.occupants.length
+    const occLinks = selected.occupants.length
       ? selected.occupants.map(oid => {
           const o = profile.items[oid];
-          return `<button type="button" data-action="select-item" data-id="${o.id}" class="almanac-pill-active mini-pill">${o.glyph} ${escHtml(o.name)}</button>`;
-        }).join("")
-      : `<span class="almanac-soft mini-pill" style="border-radius:9999px;color:var(--ink-muted);">Open house (routed via ${escHtml(rulerItem.name)})</span>`;
-    metaChips = `
-      <span class="almanac-soft mini-pill" style="border-radius:9999px;">Cusp: ${escHtml(selected.cuspSign)}</span>
-      <button type="button" data-action="select-item" data-id="${rulerItem.id}" class="almanac-pill mini-pill">
-        Ruled by ${rulerItem.glyph} ${escHtml(rulerItem.name)} (${rulerItem.house}H)
-      </button>
-      ${occHtml}
+          return `<button type="button" data-action="select-item" data-id="${o.id}" class="inline-anchor-btn" style="font-size:0.84rem;">${o.glyph} ${escHtml(o.name)}</button>`;
+        }).join(", ")
+      : "No planets inside";
+    metaLineHtml = `
+      <span>Sign: ${escHtml(selected.cuspSign)}</span>
+      <span> \u00B7 Ruler: </span>
+      <button type="button" data-action="select-item" data-id="${rulerItem.id}" class="inline-anchor-btn" style="font-size:0.84rem;">${rulerItem.glyph} ${escHtml(rulerItem.name)}</button>
+      <span> \u00B7 ${occLinks}</span>
     `;
   } else if (selected.kind === "pattern") {
-    kickerText = `${escHtml(selfName)}'s Chart \u00B7 Signature Geometry`;
-    whatItMeans = escHtml(selected.roleHint);
-    const nodeBtns = selected.nodes.map(nid => {
-      const n = profile.items[nid];
-      return `<button type="button" data-action="select-item" data-id="${n.id}" class="almanac-pill mini-pill">${n.glyph} ${escHtml(n.name)}</button>`;
-    }).join("");
-    metaChips = `
-      <span class="almanac-soft mini-pill" style="border-radius:9999px;">${escHtml(selected.subtitle)}</span>
-      <div class="flex-wrap-gap" style="width:100%;">${nodeBtns}</div>
-    `;
+    kickerText = isMagi ? "Symmetrical Polygon" : "Signature Geometry";
+    whatItMeans = escHtml(selected.roleHint || "");
+    const nodeBtns = (selected.nodes || []).map(nid => {
+      const n = itemsPool[nid] || profile.items[nid];
+      if (!n) return "";
+      return `<button type="button" data-action="select-item" data-id="${n.id}" class="inline-anchor-btn" style="font-size:0.84rem;">${n.glyph} ${escHtml(n.name)}</button>`;
+    }).filter(Boolean).join(" \u00B7 ");
+    metaLineHtml = `<span>${escHtml(selected.subtitle)}</span>${nodeBtns ? `<div style="margin-top:4px;">Inspect corner: ${nodeBtns}</div>` : ""}`;
   }
 
   const headerTitle = selected.kind === "house"
     ? `${selected.name}: ${selected.title}`
-    : `${selected.glyph || ""} ${selected.name}`;
+    : `${selected.glyph || ""} ${selected.name}${selected.signName && selected.kind !== "angle" ? ` in ${selected.signName}` : ""}`;
 
-  const aspectsHtml = itemAspects.length
-    ? `<div class="stack-sm" style="padding-top:6px;">
-        <h3 class="editorial-serif" style="margin:0;font-size:1.05rem;">Chart Connections (Aspects)</h3>
-        <div class="cards-grid-2">
-          ${itemAspects.map(asp => {
-            const targetId = asp.a === selected.id ? asp.b : asp.a;
-            const targetObj = profile.items[targetId];
-            const meta = ASPECT_META[asp.type];
-            return `
-              <button type="button" data-action="select-item" data-id="${targetObj.id}"
-                class="almanac-pill btn-rect" style="text-align:left;padding:12px;">
-                <div class="flex-between">
-                  <span style="font-size:0.8rem;font-weight:600;">${escHtml(asp.type)}: ${targetObj.glyph} ${escHtml(targetObj.name)}</span>
-                  <span style="font-size:0.78rem;font-weight:600;color:var(${meta.colorVar});">${escHtml(meta.friendlyTag)} (${escHtml(asp.orbText)})</span>
-                </div>
-                <div style="font-size:0.76rem;color:var(--ink-muted);margin-top:4px;">${escHtml(targetObj.signLabel)} \u00B7 ${escHtml(ordinalHouse(targetObj.house))}</div>
-              </button>
-            `;
-          }).join("")}
-        </div>
+  const mbtiTitle = profile.mbti ? `Thinking & Attention (${profile.mbti})` : "Thinking & Attention";
+  const ennTitle = profile.ennCore
+    ? `Core Drive (Enneagram ${profile.ennWing || `Type ${profile.ennCore}`}${profile.instinct ? ` \u00B7 ${profile.instinct}` : ""})`
+    : "Core Motivation";
+
+  const mbtiGuideLink = profile.mbti && MBTI_TYPES[profile.mbti]
+    ? `<div style="margin-top:10px;">
+        <button type="button" data-action="jump-fn-guide" data-fn="${escAttr(MBTI_TYPES[profile.mbti].stack[0])}" class="btn-text-link" style="font-size:0.8rem;">
+          Explore ${escHtml(MBTI_TYPES[profile.mbti].stack.slice(0, 2).join(" / "))} in 8-Function Guide &rarr;
+        </button>
+      </div>`
+    : "";
+
+  const linksGridHtml = (itemAspects.length || decLinks.length)
+    ? `<div class="links-list">
+        ${itemAspects.map(asp => {
+          const targetId = asp.a === selected.id ? asp.b : asp.a;
+          const targetObj = itemsPool[targetId];
+          if (!targetObj) return "";
+          const meta = isMagi ? (MAGI_ASPECT_META[asp.type] || QUINCUNX_HINT) : (ASPECT_META[asp.type] || QUINCUNX_HINT);
+          return `
+            <button type="button" data-action="select-item" data-id="${targetObj.id}" class="link-row-btn">
+              <span style="font-size:0.84rem;font-weight:500;">${escHtml(asp.type)} ${targetObj.glyph} ${escHtml(targetObj.name)}</span>
+              <span style="font-size:0.75rem;color:var(${meta.colorVar});font-variant-numeric:tabular-nums;">${asp.isExactPrecision ? "Exact \u00B7 " : "within "}${escHtml(asp.orbText)}</span>
+            </button>
+          `;
+        }).join("")}
+        ${decLinks.map(dl => {
+          const targetId = dl.a === selected.id ? dl.b : dl.a;
+          const targetObj = profile.items[targetId];
+          if (!targetObj) return "";
+          return `
+            <button type="button" data-action="select-item" data-id="${targetObj.id}" class="link-row-btn">
+              <span style="font-size:0.84rem;font-weight:500;">${escHtml(dl.type)} ${targetObj.glyph} ${escHtml(targetObj.name)}</span>
+              <span style="font-size:0.75rem;color:var(--air);font-variant-numeric:tabular-nums;">Sky Lat within ${escHtml(dl.orbText)}</span>
+            </button>
+          `;
+        }).join("")}
       </div>`
     : "";
 
   let partnerMirrorHtml = "";
   if (state.mode === "couple" && other && selected.partnerMirror) {
     const otherSlot = state.activeSlot === "a" ? "b" : "a";
-    const mirrorTargetId = selected.kind === "pattern" && !other.patterns.some(p => p.id === selected.id)
-      ? (other.patterns[0]?.id || "sun")
-      : selected.id;
+    const otherPool = isHelio ? other.helioItems : other.items;
+    const mirrorTargetId = selected.kind === "pattern"
+      ? (other.patterns?.[0]?.id || (isHelio ? "earth" : "sun"))
+      : (otherPool?.[selected.id] ? selected.id : (isHelio ? "earth" : "sun"));
     const mirrorLabel = selected.kind === "pattern"
-      ? `${other.name}'s Key Pattern`
+      ? `${other.name}'s Geometry`
       : `${other.name}'s ${selected.name}`;
 
     partnerMirrorHtml = `
-      <section class="partner-mirror-box stack-sm">
+      <section class="hairline-section stack-sm">
         <div class="flex-between">
-          <h3 class="editorial-serif" style="margin:0;font-size:1.05rem;">How ${escHtml(selfName)} &amp; ${escHtml(other.name)} Connect Here</h3>
-          <button type="button" data-action="switch-to-item" data-slot="${otherSlot}" data-id="${mirrorTargetId}"
-            style="background:none;border:none;color:var(--accent);font-size:0.8rem;font-weight:700;cursor:pointer;">
-            Switch to ${escHtml(mirrorLabel)} &rarr;
+          <h3 class="editorial-serif" style="margin:0;font-size:1.1rem;">Between ${escHtml(selfName)} &amp; ${escHtml(other.name)}</h3>
+          <button type="button" data-action="switch-to-item" data-slot="${otherSlot}" data-id="${mirrorTargetId}" class="btn-text-link" style="font-size:0.8rem;">
+            See ${escHtml(mirrorLabel)} &rarr;
           </button>
         </div>
         <div class="reading-prose"><p>${interp(selected.partnerMirror)}</p></div>
@@ -840,554 +1268,1317 @@ function renderInspector(profile, selected) {
     `;
   }
 
-  const topSwitchBtn = state.mode === "couple" && other
-    ? (() => {
-        const otherSlot = state.activeSlot === "a" ? "b" : "a";
-        const mirrorTargetId = selected.kind === "pattern" ? (other.patterns[0]?.id || "sun") : selected.id;
-        const mirrorLabel = selected.kind === "pattern" ? `${other.name}'s Pattern` : `${other.name}'s ${selected.name}`;
-        return `<button type="button" data-action="switch-to-item" data-slot="${otherSlot}" data-id="${mirrorTargetId}" class="almanac-pill ctrl-btn">See ${escHtml(mirrorLabel)} &rarr;</button>`;
-      })()
-    : "";
-
-  const mbtiTitle = profile.mbti ? `How Your Mind Works (${profile.mbti})` : "Cognitive Lens (Myers-Briggs)";
-  const ennTitle = profile.ennCore
-    ? `Core Drive & Instincts (Enneagram ${profile.ennWing || `Type ${profile.ennCore}`}${profile.instinct ? ` ${profile.instinct}` : ""})`
-    : "Core Motivation (Enneagram)";
-
   return `
-    <article id="inspectorCard" class="almanac-card pad-card stack-lg">
-      <div class="divider-bottom stack-md">
-        <div class="flex-between" style="align-items:flex-start;">
-          <div>
-            <div style="font-size:0.78rem;font-weight:600;color:var(--accent);">${kickerText}</div>
-            <h2 class="editorial-serif" style="margin:4px 0 0;font-size:1.65rem;">${escHtml(headerTitle)}</h2>
-          </div>
-          ${topSwitchBtn}
-        </div>
-        <p style="margin:0;font-size:1rem;font-weight:600;">${interp(selected.summary || selected.arena)}</p>
-        <div class="callout-bar"><strong style="color:var(--ink);">What this covers:</strong> ${whatItMeans}</div>
-        <div class="flex-wrap-gap">${metaChips}</div>
-      </div>
+    <article id="inspectorCard" class="reading-sheet">
+      <header class="stack-sm divider-bottom">
+        <div class="kicker-upper" style="color:var(--accent);">${escHtml(kickerText)}</div>
+        <h2 class="editorial-serif" style="margin:0;font-size:1.68rem;font-weight:600;">${escHtml(headerTitle)}</h2>
+        <div class="meta-line">${metaLineHtml}</div>
+        <p class="lead-summary">${interp(selected.summary || selected.arena || "")}</p>
+        <div class="quiet-note" style="margin-top:6px;">${whatItMeans}</div>
+      </header>
 
-      <section class="stack-sm">
-        <h3 class="editorial-serif" style="margin:0;font-size:1.15rem;">How It Shows Up in Real Life</h3>
+      <section class="stack-sm" style="margin-top:18px;">
+        <h3 class="editorial-serif" style="margin:0;font-size:1.14rem;">In Everyday Life</h3>
         <div class="reading-prose">
           ${(selected.astro || []).map(para => `<p>${interp(para)}</p>`).join("")}
         </div>
       </section>
 
-      <section class="almanac-soft pad-card stack-sm">
-        <h3 class="editorial-serif" style="margin:0;font-size:1.02rem;color:var(--air);">${escHtml(mbtiTitle)}</h3>
-        <div class="reading-prose">
-          ${(selected.mbti || []).map(para => `<p>${interp(para)}</p>`).join("")}
-        </div>
-      </section>
+      ${(selected.mbti || []).length
+        ? renderGridDrawer({
+            id: "ins-mbti",
+            title: mbtiTitle,
+            bodyHtml: `<div class="reading-prose">${selected.mbti.map(para => `<p>${interp(para)}</p>`).join("")}</div>${mbtiGuideLink}`,
+            open: true
+          })
+        : ""}
 
-      <section class="almanac-soft pad-card stack-sm">
-        <h3 class="editorial-serif" style="margin:0;font-size:1.02rem;color:var(--fire);">${escHtml(ennTitle)}</h3>
-        <div class="reading-prose">
-          ${(selected.enneagram || []).map(para => `<p>${interp(para)}</p>`).join("")}
-        </div>
-      </section>
+      ${(selected.enneagram || []).length
+        ? renderGridDrawer({
+            id: "ins-enn",
+            title: ennTitle,
+            bodyHtml: `<div class="reading-prose">${selected.enneagram.map(para => `<p>${interp(para)}</p>`).join("")}</div>`,
+            open: true
+          })
+        : ""}
 
-      ${aspectsHtml}
+      ${linksGridHtml
+        ? renderGridDrawer({
+            id: "ins-links",
+            title: "Connected Placements",
+            badge: `${itemAspects.length + decLinks.length}`,
+            bodyHtml: linksGridHtml,
+            open: itemAspects.length + decLinks.length <= 4
+          })
+        : ""}
+
       ${partnerMirrorHtml}
     </article>
   `;
 }
 
-function renderWheelTab(profile) {
-  const selected = resolveSelectedItem(profile, state.selectedId);
-  const aspectBtns = [
-    { id: "patterns", label: "Key Lines" },
-    { id: "all", label: "All Lines" },
-    { id: "selected", label: "Selected" },
-    { id: "hide", label: "Hide" }
+// ============================================================================
+// Tab 2: Systems & Mind (Whole-Person Portrait + Tactile Trait Explorer + Progressive Drawers)
+// ============================================================================
+
+const TRAIT_DOT_COLOR = {
+  "Birth Sky": "var(--accent)",
+  "Myers-Briggs Mind": "var(--air)",
+  "Enneagram Drive": "var(--fire)",
+  "Everyday Priorities": "var(--earth)"
+};
+
+function buildSelfPresets(traits) {
+  const presets = [];
+  const findKey = k => traits.find(t => t.key === k);
+  const candidates = [
+    { label: "Sun \u00D7 Lead Habit", a: "sky:sun", b: "mbti:lead" },
+    { label: "Moon \u00D7 Core Drive", a: "sky:moon", b: "enn:core" },
+    { label: "Lead Habit \u00D7 Priorities", a: "mbti:lead", b: "inst:stack" },
+    { label: "Mercury \u00D7 Second Habit", a: "sky:mercury", b: "mbti:aux" }
   ];
-  const planetPickerIds = profile.timeUnknown ? PLANET_IDS : [...PLANET_IDS, "asc", "mc"];
-
-  let pickerBody = "";
-  if (state.pickerGroup === "planets") {
-    pickerBody = `
-      <div class="planet-picker-grid">
-        ${planetPickerIds.map(pid => {
-          const obj = profile.items[pid];
-          const active = selected.id === pid;
-          const shortName = pid === "asc" ? "Rising" : pid === "mc" ? "Midheaven" : obj.name;
-          return `
-            <button type="button" data-action="select-item" data-id="${pid}"
-              class="btn-rect ${active ? "almanac-pill-active" : "almanac-pill"}"
-              style="min-height:40px;padding:6px 10px;text-align:left;font-size:0.78rem;font-weight:600;display:flex;align-items:center;gap:6px;">
-              <span>${obj.glyph}</span>
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(shortName)}${obj.rx ? " Rx" : ""}</span>
-            </button>
-          `;
-        }).join("")}
-      </div>
-    `;
-  } else if (state.pickerGroup === "houses") {
-    pickerBody = `
-      <div class="picker-grid-3">
-        ${profile.houses.map(h => {
-          const active = selected.id === h.id;
-          const occLabel = h.occupants.length === 0 ? "Open" : h.occupants.length === 1 ? "1 planet" : `${h.occupants.length} planets`;
-          return `
-            <button type="button" data-action="select-item" data-id="${h.id}"
-              class="btn-rect ${active ? "almanac-pill-active" : "almanac-pill"}"
-              style="min-height:42px;padding:6px 9px;text-align:left;font-size:0.76rem;">
-              <div style="font-weight:700;">${h.num}H \u00B7 ${escHtml(h.shortLabel)}</div>
-              <div style="font-size:0.68rem;opacity:0.82;">${occLabel}</div>
-            </button>
-          `;
-        }).join("")}
-      </div>
-    `;
-  } else {
-    pickerBody = `
-      <div class="stack-sm">
-        ${profile.patterns.map(pat => {
-          const active = selected.id === pat.id;
-          return `
-            <button type="button" data-action="select-item" data-id="${pat.id}"
-              class="btn-rect ${active ? "almanac-pill-active" : "almanac-pill"}"
-              style="width:100%;min-height:44px;padding:8px 12px;text-align:left;font-size:0.78rem;">
-              <div style="font-weight:700;">${pat.glyph} ${escHtml(pat.name)}</div>
-              <div style="font-size:0.7rem;opacity:0.84;margin-top:2px;">${escHtml(pat.shortRole)}</div>
-            </button>
-          `;
-        }).join("")}
-      </div>
-    `;
+  for (const c of candidates) {
+    if (findKey(c.a) && findKey(c.b)) presets.push(c);
   }
+  return presets;
+}
 
-  const keyDrawer = state.showKey
-    ? `<div class="almanac-soft pad-card stack-md" style="font-size:0.76rem;">
-        <div>
-          <div style="font-weight:700;margin-bottom:6px;">Planet Symbols</div>
-          <div class="cards-grid-2" style="gap:4px 12px;color:var(--ink-muted);">
-            <span>\u2609 Sun \u00B7 Core Self</span><span>\u263D Moon \u00B7 Inner World</span>
-            <span>\u263F Mercury \u00B7 Thinking</span><span>\u2640 Venus \u00B7 Love &amp; Taste</span>
-            <span>\u2642 Mars \u00B7 Drive &amp; Grit</span><span>\u2643 Jupiter \u00B7 Mastery</span>
-            <span>\u2644 Saturn \u00B7 Standards</span><span>\u2645 Uranus \u00B7 Originality</span>
-            <span>\u2646 Neptune \u00B7 Vision</span><span>\u2647 Pluto \u00B7 Depth &amp; Power</span>
-            <span>\u26B7 Chiron \u00B7 Sensitivity</span><span>Rx \u00B7 Retrograde (inward)</span>
-          </div>
-        </div>
-        <div>
-          <div style="font-weight:700;margin-bottom:6px;">Elements &amp; Aspect Chords</div>
-          <div class="flex-wrap-gap" style="margin-bottom:6px;">
-            <span style="color:var(--fire);">\u25CF Fire</span>
-            <span style="color:var(--earth);">\u25CF Earth</span>
-            <span style="color:var(--air);">\u25CF Air</span>
-            <span style="color:var(--water);">\u25CF Water</span>
-          </div>
-          <div class="flex-wrap-gap" style="color:var(--ink-muted);">
-            <span style="color:var(--aspect-trine);">Green: Trine (120\u00B0)</span>
-            <span style="color:var(--aspect-opp);">Coral: Opposition (180\u00B0)</span>
-            <span style="color:var(--aspect-sq);">Amber: Square (90\u00B0)</span>
-            <span style="color:var(--aspect-sex);">Blue: Sextile (60\u00B0)</span>
-          </div>
-        </div>
-      </div>`
-    : "";
-
+function renderSelfCrossResultHtml(profile) {
+  const res = computeSelfLayerCrossRef(profile, state.selfCrossKeyA, state.selfCrossKeyB);
+  if (!res) return "";
   return `
-    <div class="wheel-layout">
-      <div id="wheelColumn" class="sticky-col almanac-card pad-card stack-md">
-        <div class="flex-between">
-          <div>
-            <div class="editorial-serif" style="font-size:1.05rem;font-weight:600;">${escHtml(profile.name)}'s Natal Wheel</div>
-            <div style="font-size:0.75rem;color:var(--ink-muted);">Hover any symbol to decode, click to read</div>
-          </div>
-          <div class="flex-wrap-gap" style="gap:4px;">
-            ${aspectBtns.map(b => `
-              <button type="button" data-action="aspect-filter" data-filter="${b.id}"
-                class="${state.aspectFilter === b.id ? "almanac-pill-active" : "almanac-pill"}"
-                style="min-height:29px;padding:4px 10px;font-size:0.74rem;font-weight:600;">
-                ${b.label}
-              </button>
-            `).join("")}
-          </div>
-        </div>
-
-        <div id="wheelStage" style="position:relative;">
-          ${renderNatalWheelSVG(profile)}
-          <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
-        </div>
-
-        <div class="almanac-soft mobile-only-banner">
-          <div style="min-width:0;">
-            <div style="font-size:0.78rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              Selected: ${escHtml((selected.glyph ? selected.glyph + " " : "") + selected.name)}
-            </div>
-            <div style="font-size:0.74rem;color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-              ${escHtml(canonicalInterp(selected.summary || selected.arena))}
-            </div>
-          </div>
-          <button type="button" data-action="scroll-reading" class="almanac-pill-active ctrl-btn">Read &darr;</button>
-        </div>
-
-        <div class="stack-sm">
-          <button type="button" data-action="toggle-key" class="almanac-pill btn-rect flex-between"
-            style="width:100%;min-height:36px;padding:6px 12px;font-size:0.78rem;font-weight:600;">
-            <span>Symbol &amp; Line Decoder Key</span>
-            <span>${state.showKey ? "Hide \u25B4" : "Show \u25BE"}</span>
-          </button>
-          ${keyDrawer}
-        </div>
-
-        <div class="divider-top stack-sm">
-          <div class="picker-grid-3">
-            <button type="button" data-action="picker-group" data-group="planets"
-              class="btn-rect ${state.pickerGroup === "planets" ? "almanac-pill-active" : "almanac-pill"}"
-              style="min-height:36px;font-size:0.76rem;font-weight:700;">Planets (${planetPickerIds.length})</button>
-            <button type="button" data-action="picker-group" data-group="houses"
-              class="btn-rect ${state.pickerGroup === "houses" ? "almanac-pill-active" : "almanac-pill"}"
-              style="min-height:36px;font-size:0.76rem;font-weight:700;">Houses (12)</button>
-            <button type="button" data-action="picker-group" data-group="patterns"
-              class="btn-rect ${state.pickerGroup === "patterns" ? "almanac-pill-active" : "almanac-pill"}"
-              style="min-height:36px;font-size:0.76rem;font-weight:700;">Patterns (${profile.patterns.length})</button>
-          </div>
-          ${pickerBody}
-        </div>
+    <div class="crossref-result-box stack-sm">
+      <div class="flex-between">
+        <strong class="editorial-serif" style="font-size:1.16rem;">${escHtml(res.headline)}</strong>
+        <span class="tag-badge tag-accent">${escHtml(res.badge)}</span>
       </div>
-
-      <div>${renderInspector(profile, selected)}</div>
+      <div class="reading-prose" style="font-size:0.96rem;">
+        ${res.paragraphs.map(p => `<p>${escHtml(p)}</p>`).join("")}
+      </div>
     </div>
   `;
 }
 
-function renderHousesTab(profile) {
-  const interp = txt => escHtml(canonicalInterp(txt));
-  const occupiedCount = profile.houses.filter(h => h.occupants.length > 0).length;
-
-  return `
-    <div class="almanac-card pad-card stack-lg">
-      <div class="divider-bottom flex-between">
-        <div>
-          <h2 class="editorial-serif" style="margin:0;font-size:1.5rem;">${escHtml(profile.name)}'s 12 Life Arenas (Houses)</h2>
-          <p class="subtitle-muted">Click any house, ruling sign, or planet to inspect it on the natal wheel.</p>
-        </div>
-        <span class="status-chip">${occupiedCount} occupied \u00B7 ${12 - occupiedCount} open \u00B7 ${escHtml(profile.effectiveHouseSystem)}</span>
-      </div>
-
-      <div class="cards-grid-2">
-        ${profile.houses.map(h => {
-          const rulerObj = profile.items[h.ruler];
-          const occPills = h.occupants.length
-            ? h.occupants.map(oid => {
-                const o = profile.items[oid];
-                return `<button type="button" data-action="inspect-item" data-id="${o.id}" class="almanac-pill-active mini-pill">${o.glyph} ${escHtml(o.name)}</button>`;
-              }).join("")
-            : `<span style="font-size:0.76rem;color:var(--ink-muted);">Open house (routed via ${escHtml(rulerObj.name)})</span>`;
-          return `
-            <div class="almanac-soft pad-card stack-md" style="display:flex;flex-direction:column;justify-content:space-between;">
-              <div class="stack-sm">
-                <div class="flex-between" style="align-items:flex-start;">
-                  <button type="button" data-action="inspect-item" data-id="${h.id}"
-                    style="background:none;border:none;padding:0;text-align:left;cursor:pointer;color:inherit;">
-                    <div style="font-size:0.76rem;font-weight:700;color:var(--accent);">${escHtml(h.name)} \u00B7 ${escHtml(h.cuspSign)}</div>
-                    <div class="editorial-serif" style="font-size:1.05rem;font-weight:600;">${escHtml(h.title)}</div>
-                  </button>
-                  <button type="button" data-action="inspect-item" data-id="${rulerObj.id}" class="almanac-pill mini-pill">
-                    Ruler: ${rulerObj.glyph} ${escHtml(rulerObj.name)}
-                  </button>
-                </div>
-                <div class="flex-wrap-gap">${occPills}</div>
-                <p style="margin:0;font-size:0.88rem;line-height:1.6;">${interp((h.astro || [])[0] || "")}</p>
-                <p style="margin:0;font-size:0.79rem;line-height:1.55;color:var(--ink-muted);"><strong style="color:var(--ink);">Personality Tie-In:</strong> ${interp((h.mbti || [])[0] || "")}</p>
-              </div>
-              <div class="divider-top" style="display:flex;justify-content:flex-end;">
-                <button type="button" data-action="inspect-item" data-id="${h.id}"
-                  style="background:none;border:none;color:var(--accent);font-size:0.78rem;font-weight:700;cursor:pointer;">
-                  Read Full House Guide &rarr;
-                </button>
-              </div>
-            </div>
-          `;
-        }).join("")}
-      </div>
-    </div>
+function openHabitDetailDrawer(idx, triggerEl) {
+  const profile = getActiveProfile();
+  const h = (profile.habitMap || [])[idx];
+  if (!h) return;
+  const isTypoOnly = Boolean(profile.isTypologyOnly);
+  const bodyHtml = `
+    <p class="lead-summary">"${escHtml(h.coreQuestion)}"</p>
+    <div class="reading-prose"><p>${escHtml(h.body)}</p></div>
+    <div class="quiet-note">${escHtml(h.astroLink)}</div>
   `;
+  const footerHtml = h.selectId && !isTypoOnly
+    ? `<button type="button" data-action="inspect-item-from-drawer" data-id="${escAttr(h.selectId)}" class="btn-primary">See on Chart Wheel &rarr;</button>`
+    : `<button type="button" data-action="open-fn-from-drawer" data-fn="${escAttr(h.fnCode)}" class="btn-quiet-sm">Read ${escHtml(h.fnCode)} Reference &rarr;</button>`;
+
+  openDetailDrawer({
+    kicker: `0${idx + 1} \u00B7 ${h.roleLabel}`,
+    title: `${h.fnCode} \u00B7 ${h.fnName}`,
+    metaHtml: `${escHtml(profile.mbti || "")} Everyday Habit`,
+    bodyHtml,
+    footerHtml,
+    triggerEl
+  });
+}
+
+function openFnGuideDrawer(fnCode, triggerEl) {
+  const fn = FUNCTION_META[fnCode];
+  if (!fn) return;
+  const pair = FUNCTION_PAIRS_GUIDE.find(p => p.left === fnCode || p.right === fnCode);
+  const oppCode = pair ? (pair.left === fnCode ? pair.right : pair.left) : "";
+  const oppFn = oppCode ? FUNCTION_META[oppCode] : null;
+
+  const bodyHtml = `
+    <p class="lead-summary">"${escHtml(fn.coreQuestion)}"</p>
+    <div class="reading-prose">
+      <p>${escHtml(fn.everyday)}</p>
+    </div>
+    <div class="quiet-note">
+      <strong style="color:var(--ink);">Under stress:</strong> ${escHtml(fn.underStress)}
+    </div>
+    ${oppFn
+      ? `<div class="hairline-section stack-xs">
+          <div class="kicker-upper">Paired Counterweight</div>
+          <strong style="font-size:0.95rem;">${escHtml(oppFn.code)} \u00B7 ${escHtml(oppFn.name)}</strong>
+          <p class="subtitle-muted" style="margin:0;">${escHtml(pair.takeaway)}</p>
+        </div>`
+      : ""}
+  `;
+  openDetailDrawer({
+    kicker: `Cognitive Function \u00B7 ${fn.shortTag}`,
+    title: `${fn.code} \u00B7 ${fn.name}`,
+    bodyHtml,
+    footerHtml: oppFn
+      ? `<button type="button" data-action="jump-fn-guide" data-fn="${escAttr(oppFn.code)}" class="btn-quiet-sm">Compare ${escHtml(oppFn.code)} &rarr;</button>`
+      : "",
+    triggerEl
+  });
 }
 
 function renderWiringTab(profile) {
   const interp = txt => escHtml(canonicalInterp(txt));
+  const ms = profile.multisystem;
   const cards = profile.wiringCards || [];
+  const habitMap = profile.habitMap || [];
+  const traits = listProfileActiveTraits(profile);
+  const hasTwoTraits = traits.length >= 2;
+  const isTypoOnly = Boolean(profile.isTypologyOnly);
+  const selfPresets = hasTwoTraits ? buildSelfPresets(traits) : [];
 
-  return `
-    <div class="stack-lg">
-      <div class="almanac-card pad-card">
+  const wholePortraitHtml = isTypoOnly && (profile.overviewPortrait || []).length
+    ? `<section class="editorial-hero stack-sm">
+        <div class="kicker-upper" style="color:var(--accent);">Personality &amp; Motivation Portrait</div>
+        <h2 class="editorial-title-lg editorial-serif">${escHtml(profile.name)}</h2>
+        <div class="reading-prose" style="margin-top:8px;">
+          ${profile.overviewPortrait.map(pr => `<p>${interp(pr)}</p>`).join("")}
+        </div>
+      </section>`
+    : "";
+
+  const braidSectionHtml = ms?.braidCards?.length
+    ? `<section class="editorial-canvas-band stack-md">
         <div class="flex-between">
           <div>
-            <h2 class="editorial-serif" style="margin:0;font-size:1.5rem;">${escHtml(profile.name)}: How Personality &amp; Chart Align</h2>
-            <p class="subtitle-muted">How cognitive preferences, Enneagram core drive, and signature chart geometry reinforce one another.</p>
+            <div class="kicker-upper" style="color:var(--accent);">Whole-Person Portrait</div>
+            <h2 class="editorial-title-lg editorial-serif">How Your Systems Work Together</h2>
           </div>
-          <button type="button" data-action="open-modal" class="almanac-pill ctrl-btn">Edit Birth &amp; Type</button>
+          <span class="tag-badge">${ms.activePillars.length} Active ${ms.activePillars.length === 1 ? "Layer" : "Layers"}</span>
         </div>
-      </div>
 
-      <div class="cards-grid-2">
-        ${cards.map(c => `
-          <div class="almanac-card pad-card stack-md" style="display:flex;flex-direction:column;justify-content:space-between;">
-            <div class="stack-sm">
+        <div class="cards-grid-2">
+          ${ms.braidCards.map((b, i) => `
+            <div class="tonal-surface stagger-item stack-xs" style="--stagger-i:${Math.min(i, 6)};">
               <div class="flex-between">
-                <h3 class="editorial-serif" style="margin:0;font-size:1.14rem;">${interp(c.title)}</h3>
-                <span class="status-chip">${interp(c.badge)}</span>
+                <strong class="editorial-serif" style="font-size:1.1rem;">${escHtml(b.title)}</strong>
+                <span class="tag-badge ${b.kind === "contrast" ? "tag-accent" : ""}">${escHtml(b.badge)}</span>
               </div>
-              <div style="font-size:0.78rem;font-weight:700;color:var(--accent);">${interp(c.astroLink)}</div>
-              <div class="reading-prose"><p>${interp(c.detail)}</p></div>
+              <div class="flex-wrap-gap" style="gap:5px;">
+                ${(b.systemPills || []).map(sp => `<span class="meta-line" style="font-size:0.72rem;padding:2px 8px;border-radius:9999px;background:var(--surface-solid);">${escHtml(sp)}</span>`).join("")}
+              </div>
+              <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(b.body)}</p></div>
             </div>
-            <div class="divider-top" style="display:flex;justify-content:flex-end;">
-              <button type="button" data-action="inspect-item" data-id="${escAttr(c.selectId)}" class="almanac-pill ctrl-btn">
-                See on Wheel &rarr;
-              </button>
+          `).join("")}
+        </div>
+      </section>`
+    : "";
+
+  const selfExplorerHtml = hasTwoTraits
+    ? `<section id="selfCrossLab" class="editorial-rule stack-md">
+        <div>
+          <div class="kicker-upper" style="color:var(--air);">Interactive Explorer</div>
+          <h3 class="editorial-section-title editorial-serif">Explore How Any Two Traits Interact</h3>
+          <p class="subtitle-muted">Tap a quick pairing or pick any two traits from your profile to see how they reinforce or balance each other.</p>
+        </div>
+
+        ${selfPresets.length
+          ? `<div class="preset-chip-rail" aria-label="Quick Self Comparisons">
+              ${selfPresets.map(pr => {
+                const active = state.selfCrossKeyA === pr.a && state.selfCrossKeyB === pr.b;
+                return `
+                  <button type="button" data-action="pick-self-preset" data-ka="${escAttr(pr.a)}" data-kb="${escAttr(pr.b)}"
+                    class="placement-chip ${active ? "active" : ""}">
+                    ${escHtml(pr.label)}
+                  </button>
+                `;
+              }).join("")}
+            </div>`
+          : ""}
+
+        <div class="trait-explorer-grid">
+          <div class="trait-rail-col">
+            <div class="kicker-upper">First Trait</div>
+            <div class="trait-rail" data-rail="self-a">
+              ${traits.map(t => `
+                <button type="button" data-action="pick-self-trait" data-side="a" data-key="${escAttr(t.key)}"
+                  class="trait-pill ${state.selfCrossKeyA === t.key ? "active" : ""}">
+                  <span class="trait-dot" style="--dot-col:${TRAIT_DOT_COLOR[t.group] || "var(--accent)"};"></span>
+                  <span>${escHtml(t.shortPill)}</span>
+                </button>
+              `).join("")}
             </div>
           </div>
-        `).join("")}
-      </div>
+
+          <div class="trait-rail-col">
+            <div class="kicker-upper">Second Trait</div>
+            <div class="trait-rail" data-rail="self-b">
+              ${traits.map(t => `
+                <button type="button" data-action="pick-self-trait" data-side="b" data-key="${escAttr(t.key)}"
+                  class="trait-pill ${state.selfCrossKeyB === t.key ? "active-b" : ""}">
+                  <span class="trait-dot" style="--dot-col:${TRAIT_DOT_COLOR[t.group] || "var(--air)"};"></span>
+                  <span>${escHtml(t.shortPill)}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+
+        <div id="selfCrossResultMount">${renderSelfCrossResultHtml(profile)}</div>
+      </section>`
+    : "";
+
+  const habitSectionHtml = habitMap.length
+    ? `<section class="editorial-rule stack-md">
+        <div class="flex-between">
+          <div>
+            <div class="kicker-upper" style="color:var(--air);">Four Everyday Mental Habits</div>
+            <h3 class="editorial-section-title editorial-serif">How Your ${escHtml(profile.mbti)} Mind Moves</h3>
+          </div>
+          <span class="meta-line">${escHtml(MBTI_TYPES[profile.mbti]?.stack.join(" \u00B7 ") || profile.mbti)}</span>
+        </div>
+
+        <div class="cards-grid-2">
+          ${habitMap.map((h, i) => `
+            <button type="button" data-action="open-habit-drawer" data-idx="${i}" class="tactile-tile stagger-item" style="--stagger-i:${Math.min(i, 6)};">
+              <div class="stack-xs" style="width:100%;">
+                <div class="flex-between">
+                  <span class="kicker-upper" style="color:var(--accent);">0${i + 1} \u00B7 ${escHtml(h.roleLabel)}</span>
+                  <span class="tag-badge">${escHtml(h.fnCode)} \u00B7 ${escHtml(h.fnName)}</span>
+                </div>
+                <div style="font-size:0.93rem;font-style:italic;color:var(--ink);line-height:1.45;">"${escHtml(h.coreQuestion)}"</div>
+              </div>
+              <span class="btn-text-link" style="font-size:0.78rem;">Read habit &rarr;</span>
+            </button>
+          `).join("")}
+        </div>
+      </section>`
+    : "";
+
+  const ennObj = profile.ennCore ? ENNEAGRAM_CORES[profile.ennCore] : null;
+  const instOrder = profile.instinct && INSTINCT_STACKS[profile.instinct]
+    ? (() => {
+        const [dom, aux] = profile.instinct.split("/");
+        const blind = ["sp", "sx", "so"].find(x => x !== dom && x !== aux) || "so";
+        return { dom, aux, blind, stack: INSTINCT_STACKS[profile.instinct] };
+      })()
+    : null;
+
+  const ennAndInstHtml = (ennObj || instOrder)
+    ? `<section class="editorial-rule stack-md">
+        <div class="${ennObj && instOrder ? "cards-grid-2" : "stack-md"}">
+          ${ennObj
+            ? `<div class="tonal-surface stack-sm">
+                <div>
+                  <div class="kicker-upper" style="color:var(--fire);">Core Drive</div>
+                  <h3 class="editorial-serif" style="margin:3px 0 0;font-size:1.25rem;">${escHtml(profile.ennWing || `Type ${ennObj.num}`)} \u00B7 ${escHtml(ennObj.center)} Center</h3>
+                </div>
+                <p class="reading-prose" style="font-size:0.95rem;">${escHtml(ennObj.coreDrive)}</p>
+                ${renderGridDrawer({
+                  id: "wiring-enn-shifts",
+                  title: "Wing flavor & stress/growth shifts",
+                  bodyHtml: `<div class="stack-xs meta-line">
+                    ${profile.ennWing && WING_HINTS[profile.ennWing] ? `<div><strong style="color:var(--ink);">Wing (${escHtml(profile.ennWing)}):</strong> ${escHtml(WING_HINTS[profile.ennWing])}</div>` : ""}
+                    <div><strong style="color:var(--ink);">Under pressure:</strong> ${escHtml(ennObj.stressShift)}</div>
+                    <div><strong style="color:var(--ink);">At your best:</strong> ${escHtml(ennObj.growthShift)}</div>
+                    <div style="padding-top:6px;">${escHtml(SYSTEM_EXPLAINERS.enneagram.summary)}</div>
+                  </div>`
+                })}
+              </div>`
+            : ""}
+
+          ${instOrder
+            ? `<div class="tonal-surface stack-sm">
+                <div>
+                  <div class="kicker-upper" style="color:var(--earth);">Everyday Priorities</div>
+                  <h3 class="editorial-serif" style="margin:3px 0 0;font-size:1.25rem;">${escHtml(instOrder.stack.label)}</h3>
+                </div>
+                <p class="reading-prose" style="font-size:0.95rem;">${escHtml(INSTINCT_DRIVE_META[instOrder.dom].leadSummary)}</p>
+                ${renderGridDrawer({
+                  id: "wiring-inst-details",
+                  title: "Secondary focus & blind spot",
+                  bodyHtml: `<div class="stack-xs meta-line">
+                    <div><strong style="color:var(--ink);">2nd support (${escHtml(INSTINCT_DRIVE_META[instOrder.aux].shortName)}):</strong> ${escHtml(INSTINCT_DRIVE_META[instOrder.aux].leadSummary)}</div>
+                    <div><strong style="color:var(--ink);">Blind spot (${escHtml(INSTINCT_DRIVE_META[instOrder.blind].shortName)}):</strong> ${escHtml(INSTINCT_DRIVE_META[instOrder.blind].blindTell)}</div>
+                    <div style="padding-top:6px;">${escHtml(SYSTEM_EXPLAINERS.instincts.summary)}</div>
+                  </div>`
+                })}
+              </div>`
+            : ""}
+        </div>
+      </section>`
+    : "";
+
+  const alignmentDrawerHtml = cards.length && !isTypoOnly
+    ? renderGridDrawer({
+        id: "wiring-chart-alignments",
+        title: "Where Motivation & Chart Line Up",
+        subtitle: "Cross-links between your personality profile and natal chart",
+        badge: `${cards.length}`,
+        surface: true,
+        bodyHtml: `<div>
+          ${cards.map(c => `
+            <div class="chapter-row stack-xs">
+              <div class="flex-between">
+                <strong class="editorial-serif" style="font-size:1.08rem;">${interp(c.title)}</strong>
+                <span class="meta-line" style="font-size:0.78rem;">${interp(c.astroLink)}</span>
+              </div>
+              <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(c.detail)}</p></div>
+              <div class="flex-wrap-gap" style="gap:14px;">
+                ${c.selectId ? `<button type="button" data-action="inspect-item" data-id="${escAttr(c.selectId)}" class="btn-text-link" style="font-size:0.79rem;">See on chart &rarr;</button>` : ""}
+                ${(c.fnCodes || []).map(fc => `
+                  <button type="button" data-action="jump-fn-guide" data-fn="${escAttr(fc)}" class="btn-text-link" style="font-size:0.79rem;color:var(--ink-muted);">Read ${escHtml(fc)} &rarr;</button>
+                `).join("")}
+              </div>
+            </div>
+          `).join("")}
+        </div>`
+      })
+    : "";
+
+  const eightFunctionsDrawerHtml = renderGridDrawer({
+    id: "wiring-eight-functions",
+    title: "8 Cognitive Functions Reference",
+    subtitle: "Plain-English guide to the four noticing and four deciding habits",
+    badge: "8 tools",
+    surface: true,
+    bodyHtml: `<div class="stack-md">
+      ${FUNCTION_PAIRS_GUIDE.map(pair => {
+        const leftFn = FUNCTION_META[pair.left];
+        const rightFn = FUNCTION_META[pair.right];
+        return `
+          <div class="hairline-section stack-xs" style="margin-top:12px;padding-top:14px;">
+            <h4 class="editorial-serif" style="margin:0;font-size:1.02rem;">${escHtml(pair.pairTitle)}</h4>
+            <p class="meta-line" style="margin:0;">${escHtml(pair.takeaway)}</p>
+            <div class="fn-pair-card" style="margin-top:8px;">
+              ${[leftFn, rightFn].map(fn => `
+                <button type="button" id="fn-card-${fn.code}" data-action="jump-fn-guide" data-fn="${escAttr(fn.code)}" class="tactile-tile" style="padding:13px 15px;">
+                  <div class="flex-between" style="width:100%;">
+                    <strong style="font-size:0.9rem;color:var(--accent);">${escHtml(fn.code)} \u00B7 ${escHtml(fn.name)}</strong>
+                    <span class="meta-line" style="font-size:0.74rem;">${escHtml(fn.shortTag)}</span>
+                  </div>
+                  <div style="font-size:0.8rem;font-style:italic;color:var(--ink-muted);">"${escHtml(fn.coreQuestion)}"</div>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `;
+      }).join("")}
+    </div>`
+  });
+
+  const skippedHtml = ms?.skippedPillars?.length
+    ? `<section class="tonal-surface flex-between">
+        <div>
+          <div class="kicker-upper">Optional Layers Skipped</div>
+          <p class="subtitle-muted" style="margin-top:2px;">Want to add another layer or take one of the scenario quizzes later?</p>
+        </div>
+        <div class="flex-wrap-gap">
+          ${ms.skippedPillars.map(sp => `
+            <button type="button" data-action="launch-onboarding-quiz" data-step="${sp.id}" class="btn-quiet-sm">
+              + ${escHtml(sp.label)}
+            </button>
+          `).join("")}
+        </div>
+      </section>`
+    : "";
+
+  return `
+    <div class="editorial-wrap editorial-flow">
+      ${wholePortraitHtml}
+      ${braidSectionHtml}
+      ${selfExplorerHtml}
+      ${habitSectionHtml}
+      ${ennAndInstHtml}
+      <section class="stack-sm">
+        ${alignmentDrawerHtml}
+        ${eightFunctionsDrawerHtml}
+      </section>
+      ${skippedHtml}
     </div>
   `;
 }
 
-function renderSynastrySVG() {
-  const cx = 325;
-  const cy = 325;
-  const pA = state.profileA;
-  const pB = state.profileB;
-  const asc = pA.ascDeg;
+// ============================================================================
+// Tab 3: Sky & Transits (Focal Summary + Timeline + Compact Chapter Rows)
+// ============================================================================
 
-  let zodiacSvg = "";
-  for (let s = 0; s < 12; s++) {
-    const startLon = s * 30;
-    const endLon = (s + 1) * 30;
-    const sign = SIGNS[s];
-    const colorVar = ELEMENT_COLOR_VAR[sign.el];
-    const path = wedgePath(cx, cy, 260, 298, startLon, endLon, asc);
-    const midPt = polar(cx, cy, 282, startLon + 15, asc);
-    const abbrPt = polar(cx, cy, 268, startLon + 15, asc);
-    zodiacSvg += `
-      <path d="${path}" fill="color-mix(in srgb, var(${colorVar}) 14%, var(--surface))" stroke="var(--border)" stroke-width="1" />
-      <text x="${midPt.x.toFixed(1)}" y="${midPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-        fill="var(${colorVar})" font-size="14" font-weight="600">${sign.glyph}</text>
-      <text x="${abbrPt.x.toFixed(1)}" y="${abbrPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central"
-        fill="var(--ink-muted)" font-size="8" font-weight="700">${sign.abbr}</text>
+function openTransitChapterDrawer(idx, triggerEl) {
+  const isCouple = state.mode === "couple" && state.profileB && state.transitsB;
+  const activeTr = isCouple && state.transitCoupleSlot === "b" ? state.transitsB : state.transitsA;
+  const hit = (activeTr?.tier1Chapters || [])[idx];
+  if (!hit) return;
+
+  openDetailDrawer({
+    kicker: hit.readingTag || "Long-Range Chapter",
+    title: hit.readingTitle,
+    metaHtml: escHtml(hit.pillCoords),
+    bodyHtml: `<div class="reading-prose"><p>${escHtml(hit.readingBody)}</p></div>`,
+    footerHtml: hit.nextPeakIso
+      ? `<button type="button" data-action="jump-transit-date-drawer" data-date="${escAttr(hit.nextPeakIso)}" class="btn-primary">Jump Sky to Peak (${escHtml(hit.nextPeakIso)}) &rarr;</button>`
+      : "",
+    triggerEl
+  });
+}
+
+function renderTransitsDynamicInner() {
+  const isCouple = state.mode === "couple" && state.profileB && state.transitsB;
+  const isSharedView = isCouple && state.transitCoupleSlot === "shared";
+  const activeProf = isCouple && state.transitCoupleSlot === "b" ? state.profileB : state.profileA;
+  const activeTr = isCouple && state.transitCoupleSlot === "b" ? state.transitsB : state.transitsA;
+  const interp = txt => escHtml(canonicalInterp(txt));
+
+  if (!activeTr) {
+    return `<div class="tonal-surface">Calculating sky positions...</div>`;
+  }
+
+  const lun = activeTr.lunation;
+  const centerDate = resolveTransitTargetDate(state.transitDateStr, { useNow: state.transitUseNow });
+
+  if (isSharedView && state.transitsA?.sharedWeek) {
+    const sw = state.transitsA.sharedWeek;
+    return `
+      <div class="editorial-flow">
+        <section class="editorial-canvas-band stack-md">
+          <h3 class="editorial-section-title editorial-serif">${escHtml(sw.headline)}</h3>
+          <div class="reading-prose">
+            ${sw.paragraphs.map(p => `<p>${interp(p)}</p>`).join("")}
+          </div>
+        </section>
+
+        <section class="editorial-rule cards-grid-2">
+          ${[
+            { name: state.profileA.name, list: sw.topA },
+            { name: state.profileB.name, list: sw.topB }
+          ].map(col => `
+            <div class="tonal-surface stack-sm">
+              <h3 class="editorial-serif" style="margin:0;font-size:1.18rem;">${escHtml(col.name)}</h3>
+              ${col.list.length
+                ? col.list.map(h => `
+                    <div class="chapter-row stack-xs">
+                      <strong style="font-size:0.94rem;">${escHtml(h.readingTitle)}</strong>
+                      <div class="meta-line" style="font-size:0.77rem;">${escHtml(h.readingTag)} \u00B7 ${escHtml(h.pillCoords)}</div>
+                      <div class="reading-prose" style="font-size:0.93rem;"><p>${interp(h.readingBody)}</p></div>
+                    </div>
+                  `).join("")
+                : `<p class="meta-line">Quiet outer-planet week; switch to an individual person for daily inner-planet weather.</p>`}
+            </div>
+          `).join("")}
+        </section>
+      </div>
     `;
   }
 
-  const dispA = computeDisplayPositions(PLANET_IDS.map(k => pA.items[k]));
-  const dispB = computeDisplayPositions(PLANET_IDS.map(k => pB.items[k]));
+  const tier1All = activeTr.tier1Chapters || [];
+  const tier1Primary = tier1All.slice(0, 4);
+  const tier1Overflow = tier1All.slice(4);
 
-  let outerBSvg = "";
-  let innerASvg = "";
-  for (const k of PLANET_IDS) {
-    const bp = pB.items[k];
-    const bd = dispB[k];
-    const bPt = polar(cx, cy, bd.trackR + 36, bd.dispLon, asc);
-    outerBSvg += `
-      <g class="wheel-node" data-action="switch-to-item" data-slot="b" data-id="${k}"
-        data-tip-title="${escAttr(`${pB.name}: ${bp.glyph} ${bp.name}`)}"
-        data-tip-meaning="${escAttr(bp.roleHint)}"
-        data-tip-placement="${escAttr(`${bp.signLabel} \u00B7 ${bp.house}H`)}"
-        data-tip-hint="Click to open ${escAttr(pB.name)}'s ${escAttr(bp.name)}">
-        <circle cx="${bPt.x.toFixed(1)}" cy="${bPt.y.toFixed(1)}" r="19" fill="transparent" />
-        <circle cx="${bPt.x.toFixed(1)}" cy="${bPt.y.toFixed(1)}" r="13" fill="var(--surface)" stroke="var(--accent)" stroke-width="1.6" />
-        <text x="${bPt.x.toFixed(1)}" y="${bPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="var(--ink)" font-size="12.5" font-weight="600">${bp.glyph}</text>
-      </g>
-    `;
+  const biWheelChords = tier1All
+    .filter(h => h.dimension === "Geocentric" && PLANET_IDS.includes(h.nId))
+    .slice(0, 8)
+    .map(h => ({
+      id: h.id,
+      a: h.nId,
+      b: h.tId,
+      col: h.aspectType === "Trine" || h.aspectType === "Sextile" ? "--aspect-trine" : h.aspectType === "Square" || h.aspectType === "Opposition" ? "--aspect-opp" : "--accent",
+      label: `${h.tName} ${h.aspectType} Natal ${h.nName} (${h.orbText})`,
+      sub: h.readingTag
+    }));
 
-    const ap = pA.items[k];
-    const ad = dispA[k];
-    const aPt = polar(cx, cy, ad.trackR - 18, ad.dispLon, asc);
-    innerASvg += `
-      <g class="wheel-node" data-action="switch-to-item" data-slot="a" data-id="${k}"
-        data-tip-title="${escAttr(`${pA.name}: ${ap.glyph} ${ap.name}`)}"
-        data-tip-meaning="${escAttr(ap.roleHint)}"
-        data-tip-placement="${escAttr(`${ap.signLabel} \u00B7 ${ap.house}H`)}"
-        data-tip-hint="Click to open ${escAttr(pA.name)}'s ${escAttr(ap.name)}">
-        <circle cx="${aPt.x.toFixed(1)}" cy="${aPt.y.toFixed(1)}" r="19" fill="transparent" />
-        <circle cx="${aPt.x.toFixed(1)}" cy="${aPt.y.toFixed(1)}" r="13" fill="var(--surface)" stroke="var(--air)" stroke-width="1.6" />
-        <text x="${aPt.x.toFixed(1)}" y="${aPt.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="var(--ink)" font-size="12.5" font-weight="600">${ap.glyph}</text>
-      </g>
-    `;
-  }
+  const biWheelSvg = renderConcentricBiWheelSVG({
+    innerProfile: activeProf,
+    outerItemsMap: activeTr.skyGeo,
+    innerLabel: `${activeProf.name} Natal`,
+    outerLabel: `Sky ${activeTr.targetDateIso}`,
+    chords: biWheelChords,
+    chordAction: "noop"
+  });
 
-  let chordsSvg = "";
-  for (const chord of state.synastry?.wheelChords || []) {
-    const ptA = polar(cx, cy, 134, pA.items[chord.a].lon, asc);
-    const ptB = polar(cx, cy, 134, pB.items[chord.b].lon, asc);
-    const active = state.synastryId === chord.id;
-    const chordTitle = interpolateNames(chord.label, pA.name, pB.name);
-    chordsSvg += `
-      <g class="wheel-aspect-hit" data-action="select-synastry" data-id="${chord.id}"
-        data-tip-title="${escAttr(chordTitle)}"
-        data-tip-meaning="Cross-chart aspect connecting inner and outer rings."
-        data-tip-placement="Click to highlight this shared theme"
-        data-tip-hint="Updates the relationship card beside the wheel">
-        <line x1="${ptA.x.toFixed(1)}" y1="${ptA.y.toFixed(1)}" x2="${ptB.x.toFixed(1)}" y2="${ptB.y.toFixed(1)}"
-          stroke="var(${chord.col})" stroke-opacity="${active ? 0.96 : 0.30}" stroke-width="${active ? 2.5 : 1.1}" />
-        <line x1="${ptA.x.toFixed(1)}" y1="${ptA.y.toFixed(1)}" x2="${ptB.x.toFixed(1)}" y2="${ptB.y.toFixed(1)}"
-          stroke="transparent" stroke-width="11" />
-      </g>
-    `;
-  }
+  const renderChapterRow = (hit, idx) => `
+    <button type="button" data-action="open-transit-drawer" data-idx="${idx}" class="tactile-row stagger-item" style="--stagger-i:${Math.min(idx, 6)};">
+      <div class="flex-between" style="width:100%;">
+        <strong class="editorial-serif" style="font-size:1.12rem;">${escHtml(hit.readingTitle)}</strong>
+        <span class="tag-badge tag-accent">${escHtml(hit.readingTag)}</span>
+      </div>
+      <div class="meta-line" style="font-size:0.79rem;">${escHtml(hit.pillCoords)}</div>
+      <div style="font-size:0.9rem;color:var(--ink-muted);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
+        ${escHtml(hit.readingBody)}
+      </div>
+      <span class="btn-text-link" style="font-size:0.78rem;">Read chapter &rarr;</span>
+    </button>
+  `;
 
   return `
-    <svg viewBox="0 0 650 650" class="wheel-svg" role="img" aria-label="Synastry Bi-Wheel">
-      <circle cx="${cx}" cy="${cy}" r="298" fill="var(--surface)" stroke="var(--border)" stroke-width="1.2" />
-      ${zodiacSvg}
-      <circle cx="${cx}" cy="${cy}" r="260" fill="var(--bg)" stroke="var(--border)" stroke-width="1" />
-      <circle cx="${cx}" cy="${cy}" r="204" fill="none" stroke="var(--border-strong)" stroke-dasharray="3,3" stroke-width="1" />
-      <circle cx="${cx}" cy="${cy}" r="136" fill="var(--surface)" stroke="var(--border-strong)" stroke-width="1.2" />
-      ${chordsSvg}
-      ${outerBSvg}
-      ${innerASvg}
-    </svg>
+    <div class="editorial-flow">
+      <!-- Focal Point: Today's Sky -->
+      <section class="editorial-canvas-band stack-sm">
+        <div class="flex-between">
+          <div style="font-size:0.94rem;font-weight:600;color:var(--accent);">
+            ${lun.phaseGlyph} ${escHtml(lun.phaseName)} \u00B7 Moon in ${escHtml(activeTr.moonSign)}
+          </div>
+          <div class="meta-line" style="font-size:0.78rem;">
+            ${lun.nextNewIso ? `<button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextNewIso)}" class="btn-text-link" style="font-size:0.78rem;">New Moon ${escHtml(lun.nextNewIso)}</button>` : ""}
+            ${lun.nextNewIso && lun.nextFullIso ? " \u00B7 " : ""}
+            ${lun.nextFullIso ? `<button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextFullIso)}" class="btn-text-link" style="font-size:0.78rem;">Full Moon ${escHtml(lun.nextFullIso)}</button>` : ""}
+          </div>
+        </div>
+        <div class="reading-prose">
+          ${(activeTr.skySummary || []).map(p => `<p>${escHtml(p)}</p>`).join("")}
+        </div>
+      </section>
+
+      <!-- Six-Month Chapter Timeline -->
+      <section class="editorial-rule stack-sm">
+        <div>
+          <div class="kicker-upper">Six-Month Horizon</div>
+          <h3 class="editorial-section-title editorial-serif">Exact Peaks &amp; Retrograde Passes</h3>
+          <p class="subtitle-muted" style="font-size:0.82rem;">Click any diamond marker to move the reading directly to that peak date.</p>
+        </div>
+        <div id="timelineStage" style="position:relative;margin-top:8px;">
+          ${renderTransitTimelineSVG(activeTr.chapterArcs, { targetDateIso: activeTr.targetDateIso, centerDate })}
+        </div>
+      </section>
+
+      <!-- Active Long-Range Chapters -->
+      <section class="editorial-rule stack-sm">
+        <div class="flex-between">
+          <div>
+            <div class="kicker-upper" style="color:var(--accent);">Long-Range Chapters</div>
+            <h3 class="editorial-section-title editorial-serif">Outer Planets &amp; Chiron</h3>
+          </div>
+          <span class="meta-line" style="font-size:0.78rem;">${activeProf.effectiveHouseSystem === "magi" ? "Magi 3D + Helio" : activeProf.effectiveHouseSystem}</span>
+        </div>
+
+        ${tier1Primary.length
+          ? `<div>${tier1Primary.map((hit, idx) => renderChapterRow(hit, idx)).join("")}</div>`
+          : `<p class="meta-line">No tight outer-planet crossings on this exact date. Use the timeline above to jump to the next peak.</p>`}
+
+        ${tier1Overflow.length
+          ? renderGridDrawer({
+              id: "transits-more-chapters",
+              title: `More active chapters (${tier1Overflow.length})`,
+              bodyHtml: `<div>${tier1Overflow.map((hit, i) => renderChapterRow(hit, i + 4)).join("")}</div>`
+            })
+          : ""}
+      </section>
+
+      <!-- Secondary Drawers: Short-Term Weather & Sky-to-Natal Bi-Wheel -->
+      <section class="stack-sm">
+        ${renderGridDrawer({
+          id: "transits-weather",
+          title: "Short-Term Daily Weather",
+          subtitle: "Sun, Mercury, Venus & Mars",
+          badge: activeTr.tier2Weather.length ? `${activeTr.tier2Weather.length}` : "Quiet",
+          surface: true,
+          bodyHtml: activeTr.tier2Weather.length
+            ? `<div class="cards-grid-2">
+                ${activeTr.tier2Weather.slice(0, 4).map(hit => `
+                  <div class="stack-xs" style="padding:6px 2px;">
+                    <strong style="font-size:0.93rem;">${escHtml(hit.readingTitle)}</strong>
+                    <div class="meta-line" style="font-size:0.76rem;">${escHtml(hit.motion)} \u00B7 ${escHtml(hit.pillCoords)}</div>
+                    <div class="reading-prose" style="font-size:0.91rem;"><p>${escHtml(hit.readingBody)}</p></div>
+                  </div>
+                `).join("")}
+              </div>`
+            : `<p class="meta-line">Inner planets are moving between major natal degrees today.</p>`
+        })}
+
+        ${renderGridDrawer({
+          id: "transits-biwheel",
+          title: `Sky-to-Natal Concentric Wheel (${activeTr.targetDateIso})`,
+          subtitle: "Compare live transiting positions around your natal chart",
+          surface: true,
+          bodyHtml: `<div id="wheelStage" style="position:relative;margin-top:8px;">
+            ${biWheelSvg}
+            <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+          </div>`
+        })}
+      </section>
+    </div>
+  `;
+}
+
+function renderTransitsTab() {
+  const isCouple = state.mode === "couple" && state.profileB && state.transitsB;
+  const activeProf = isCouple && state.transitCoupleSlot === "b" ? state.profileB : state.profileA;
+
+  const coupleToggleHtml = isCouple
+    ? `<div class="seg-clean" role="group" aria-label="Transit Person View">
+        <button type="button" data-action="set-transit-slot" data-slot="a" class="seg-clean-btn ${state.transitCoupleSlot === "a" ? "active" : ""}">${escHtml(state.profileA.name)}</button>
+        <button type="button" data-action="set-transit-slot" data-slot="b" class="seg-clean-btn ${state.transitCoupleSlot === "b" ? "active" : ""}">${escHtml(state.profileB.name)}</button>
+        <button type="button" data-action="set-transit-slot" data-slot="shared" class="seg-clean-btn ${state.transitCoupleSlot === "shared" ? "active" : ""}">Shared</button>
+      </div>`
+    : `<div>
+        <div class="kicker-upper" style="color:var(--accent);">Sky &amp; Timing</div>
+        <h2 class="editorial-title-lg editorial-serif">${escHtml(activeProf.name)}'s Transits</h2>
+      </div>`;
+
+  const scrubberHtml = `
+    <div class="date-scrubber-pill">
+      <button type="button" data-action="step-transit-days" data-days="-7" class="seg-clean-btn">&larr; 7d</button>
+      <input id="transitDateInput" type="date" min="1920-01-01" max="2040-12-31" value="${escAttr(state.transitDateStr)}" class="date-scrubber-input" aria-label="Select Transit Date" />
+      <button type="button" data-action="jump-transit-today" class="seg-clean-btn" style="color:var(--accent);">Today</button>
+      <button type="button" data-action="step-transit-days" data-days="7" class="seg-clean-btn">7d &rarr;</button>
+      <button type="button" data-action="step-transit-days" data-days="30" class="seg-clean-btn">30d &rarr;</button>
+    </div>
+  `;
+
+  return `
+    <div class="editorial-wrap stack-lg">
+      <div class="transit-controls-bar divider-bottom">
+        ${coupleToggleHtml}
+        ${scrubberHtml}
+      </div>
+      <div id="transitsDynamicMount">${renderTransitsDynamicInner()}</div>
+    </div>
+  `;
+}
+
+function updateTransitsInPlace() {
+  if (state.tab !== "transits") {
+    renderAll();
+    return;
+  }
+  const mount = document.getElementById("transitsDynamicMount");
+  const dateInp = document.getElementById("transitDateInput");
+  if (!mount) {
+    renderAll();
+    return;
+  }
+  if (dateInp && dateInp.value !== state.transitDateStr) {
+    dateInp.value = state.transitDateStr;
+  }
+  document.querySelectorAll("[data-action='set-transit-slot']").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-slot") === state.transitCoupleSlot);
+  });
+  swapWithCrossfade(mount, renderTransitsDynamicInner());
+  attachWheelTooltips();
+  requestAnimationFrame(() => syncAllSlidingThumbs());
+}
+
+// ============================================================================
+// Tab 4: Houses (Calm Tile Grid -> Detail Drawer) & 3D Sky (Declination Focal + Drawers)
+// ============================================================================
+
+function openHouseDetailDrawer(houseId, triggerEl) {
+  const profile = getActiveProfile();
+  const h = (profile.houses || []).find(x => x.id === houseId);
+  if (!h) return;
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const rulerObj = profile.items[h.ruler] || profile.items.sun;
+  const occText = h.occupants.length
+    ? h.occupants.map(oid => `${profile.items[oid]?.glyph || ""} ${profile.items[oid]?.name || oid}`).join(", ")
+    : "Open arena";
+
+  const bodyHtml = `
+    <p class="lead-summary">${interp(h.arena || "")}</p>
+    <div class="reading-prose">
+      ${(h.astro || []).map(p => `<p>${interp(p)}</p>`).join("")}
+    </div>
+    ${(h.mbti || []).length ? `<div class="hairline-section reading-prose">${h.mbti.map(p => `<p>${interp(p)}</p>`).join("")}</div>` : ""}
+  `;
+
+  openDetailDrawer({
+    kicker: `${h.name} \u00B7 ${h.shortLabel}`,
+    title: h.title,
+    metaHtml: `${escHtml(h.cuspSign)} \u00B7 Ruler: ${escHtml(rulerObj.name)} \u00B7 ${escHtml(occText)}`,
+    bodyHtml,
+    footerHtml: `<button type="button" data-action="inspect-item-from-drawer" data-id="${escAttr(h.id)}" class="btn-primary">Inspect on Chart Wheel &rarr;</button>`,
+    triggerEl
+  });
+}
+
+function renderHousesOrMagiTab(profile) {
+  if (profile.effectiveHouseSystem === "magi") {
+    return renderDeclinationsAndHelioTab(profile);
+  }
+
+  const occupiedCount = profile.houses.filter(h => h.occupants.length > 0).length;
+
+  return `
+    <div class="editorial-wrap editorial-flow">
+      <section class="editorial-hero flex-between">
+        <div>
+          <div class="kicker-upper" style="color:var(--accent);">Life Arenas</div>
+          <h2 class="editorial-title-lg editorial-serif">${escHtml(profile.name)}'s 12 Houses</h2>
+          <p class="subtitle-muted">Tap any house to read its guide and inspect it on the wheel.</p>
+        </div>
+        <span class="tag-badge">${occupiedCount} active \u00B7 ${12 - occupiedCount} open \u00B7 ${escHtml(profile.effectiveHouseSystem)}</span>
+      </section>
+
+      <section class="houses-grid">
+        ${profile.houses.map((h, i) => {
+          const rulerObj = profile.items[h.ruler] || profile.items.sun;
+          const occText = h.occupants.length
+            ? h.occupants.map(oid => profile.items[oid]?.name).filter(Boolean).join(", ")
+            : `Open (via ${rulerObj.name})`;
+          return `
+            <button type="button" data-action="open-house-drawer" data-id="${h.id}" class="tactile-tile stagger-item" style="--stagger-i:${Math.min(i, 6)};">
+              <div class="stack-xs">
+                <div class="flex-between">
+                  <span class="kicker-upper" style="color:var(--accent);">${escHtml(h.name)} \u00B7 ${escHtml(h.cuspSign)}</span>
+                </div>
+                <div class="editorial-serif" style="font-size:1.12rem;font-weight:600;">${escHtml(h.title)}</div>
+                <div class="meta-line" style="font-size:0.79rem;">${escHtml(occText)}</div>
+              </div>
+              <span class="btn-text-link" style="font-size:0.78rem;">Read guide &rarr;</span>
+            </button>
+          `;
+        }).join("")}
+      </section>
+    </div>
+  `;
+}
+
+function renderDeclinationsAndHelioTab(profile) {
+  const mr = profile.magiReadings || { overview: [], chironCards: [], saturnCards: [], declinationCards: [] };
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const helioList = HELIO_BODY_IDS.map(id => profile.helioItems?.[id]).filter(Boolean);
+  const helioLatPairs = profile.magi?.helioLatAspects || [];
+
+  return `
+    <div class="editorial-wrap editorial-flow">
+      <section class="editorial-hero stack-md">
+        <div class="flex-between">
+          <div>
+            <div class="kicker-upper" style="color:var(--accent);">Magi 3D &amp; Helio Geometry</div>
+            <h2 class="editorial-title-lg editorial-serif">${escHtml(profile.name)}: Declinations &amp; Sun-Centered Sky</h2>
+          </div>
+          <button type="button" data-action="open-helio-wheel" class="btn-quiet">Open Helio Wheel &rarr;</button>
+        </div>
+        ${profile.magi?.moonApproxNote
+          ? `<div class="quiet-note">${escHtml(profile.magi.moonApproxNote)}</div>`
+          : ""}
+        <div class="reading-prose">
+          ${mr.overview.map(p => `<p>${interp(p)}</p>`).join("")}
+        </div>
+      </section>
+
+      <section class="editorial-rule stack-sm">
+        <div>
+          <h3 class="editorial-section-title editorial-serif">North &amp; South Declination Ladder (0\u00B0 to 28\u00B0)</h3>
+          <p class="subtitle-muted">Parallels (same hemisphere within 1.2\u00B0, green) and Contra-Parallels (mirrored across the equator, dashed coral).</p>
+        </div>
+        <div id="wheelStage" style="position:relative;margin-top:8px;">
+          ${renderFoldedDeclinationScaleSVG(profile, { selectedId: state.selectedId })}
+          <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+        </div>
+      </section>
+
+      <section class="stack-sm">
+        ${renderGridDrawer({
+          id: "magi-chiron",
+          title: "Supportive Chiron Alignments",
+          subtitle: "Trust & earned warmth within 3.0\u00B0",
+          badge: `${mr.chironCards.length}`,
+          surface: true,
+          open: mr.chironCards.length > 0,
+          bodyHtml: mr.chironCards.length
+            ? mr.chironCards.map(c => `
+                <div class="chapter-row stack-xs">
+                  <strong style="font-size:0.94rem;">${escHtml(c.title)}</strong>
+                  <div class="meta-line" style="font-size:0.76rem;">${escHtml(c.badge)} \u00B7 ${escHtml(c.pill)}</div>
+                  <div class="reading-prose" style="font-size:0.92rem;"><p>${interp(c.body)}</p></div>
+                </div>
+              `).join("")
+            : `<p class="meta-line">Chiron operates independently without a <=3.0\u00B0 natal link to Venus, Jupiter, Sun, Moon, or Neptune.</p>`
+        })}
+
+        ${renderGridDrawer({
+          id: "magi-saturn",
+          title: "Saturn Pacing & Standards",
+          subtitle: "Where clear boundaries pay off",
+          badge: `${mr.saturnCards.length}`,
+          surface: true,
+          bodyHtml: mr.saturnCards.length
+            ? mr.saturnCards.map(c => `
+                <div class="chapter-row stack-xs">
+                  <strong style="font-size:0.94rem;">${escHtml(c.title)}</strong>
+                  <div class="meta-line" style="font-size:0.76rem;">${escHtml(c.pill)}</div>
+                  <div class="reading-prose" style="font-size:0.92rem;"><p>${interp(c.body)}</p></div>
+                </div>
+              `).join("")
+            : `<p class="meta-line">Personal placements sit clear of tight <=3.0\u00B0 Saturn friction angles.</p>`
+        })}
+
+        ${renderGridDrawer({
+          id: "magi-dec-cards",
+          title: "Declination Pair Readings",
+          badge: `${mr.declinationCards.length}`,
+          surface: true,
+          bodyHtml: mr.declinationCards.length
+            ? `<div class="cards-grid-2">
+                ${mr.declinationCards.map(c => `
+                  <div class="stack-xs" style="padding:8px 2px;">
+                    <strong style="font-size:0.92rem;">${escHtml(c.title)}</strong>
+                    <div class="meta-line" style="font-size:0.76rem;">${escHtml(c.badge)} \u00B7 ${escHtml(c.pill)}</div>
+                    <div class="reading-prose" style="font-size:0.91rem;"><p>${interp(c.body)}</p></div>
+                  </div>
+                `).join("")}
+              </div>`
+            : `<p class="meta-line">No geocentric declination pairs fall within strict 1.2\u00B0 tolerance.</p>`
+        })}
+
+        ${renderGridDrawer({
+          id: "magi-helio-table",
+          title: "Sun-Centered (Heliocentric) 10-Body Table & Orbital Latitudes",
+          surface: true,
+          bodyHtml: `<div class="stack-md">
+            <div class="helio-table-wrap">
+              <table class="helio-table">
+                <thead>
+                  <tr>
+                    <th>Body</th>
+                    <th>Helio Longitude</th>
+                    <th>Orbital Latitude</th>
+                    <th>Tightest Aspect (&le;3.0\u00B0)</th>
+                    <th>Read</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${helioList.map(h => {
+                    const topH = (profile.magi?.helioAspects || []).find(a => a.a === h.id || a.b === h.id);
+                    const topPartner = topH ? (topH.a === h.id ? topH.bName : topH.aName) : "";
+                    return `
+                      <tr>
+                        <td><strong>${h.glyph} ${escHtml(h.name)}</strong></td>
+                        <td>${escHtml(h.signLabel)}</td>
+                        <td>${escHtml(h.hlatLabel)}</td>
+                        <td>${topH ? `${escHtml(topH.type)} ${escHtml(topPartner)} (within ${escHtml(topH.orbText)})` : `<span style="color:var(--ink-muted);">Unaspected</span>`}</td>
+                        <td><button type="button" data-action="inspect-helio-item" data-id="${h.id}" class="helio-row-btn">Inspect &rarr;</button></td>
+                      </tr>
+                    `;
+                  }).join("")}
+                </tbody>
+              </table>
+            </div>
+            ${helioLatPairs.length
+              ? `<div class="quiet-note">
+                  <strong style="color:var(--ink);">Orbital Plane Alignments (&le;0.30\u00B0):</strong>
+                  ${helioLatPairs.map(lp => `${escHtml(lp.aName)} ${escHtml(lp.type)} ${escHtml(lp.bName)} (within ${escHtml(lp.orbText)})`).join(" \u00B7 ")}
+                </div>`
+              : ""}
+          </div>`
+        })}
+      </section>
+    </div>
+  `;
+}
+
+// ============================================================================
+// Tab 5: Together (Editorial Pair Hero + Single Lens + Tactile A x B Explorer + Drawers)
+// ============================================================================
+
+function renderRelCrossResultHtml(pA, pB) {
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const res = computeCrossPersonPairReading(pA, pB, state.relCrossKeyA, state.relCrossKeyB, state.relationshipContext);
+  if (!res) return "";
+  return `
+    <div class="crossref-result-box stack-md">
+      <div class="split-compare-2">
+        <div class="split-col-pill">
+          <div class="kicker-upper" style="color:var(--accent);">${escHtml(pA.name)}</div>
+          <strong style="font-size:0.92rem;">${escHtml(res.leftTrait.shortPill)}</strong>
+          <div class="meta-line" style="font-size:0.74rem;">${escHtml(res.leftTrait.group)}</div>
+        </div>
+        <div class="split-col-pill">
+          <div class="kicker-upper" style="color:var(--air);">${escHtml(pB.name)}</div>
+          <strong style="font-size:0.92rem;">${escHtml(res.rightTrait.shortPill)}</strong>
+          <div class="meta-line" style="font-size:0.74rem;">${escHtml(res.rightTrait.group)}</div>
+        </div>
+      </div>
+
+      <div class="flex-between">
+        <h4 class="editorial-serif" style="margin:0;font-size:1.18rem;">${escHtml(res.headline)}</h4>
+        <span class="tag-badge tag-accent">${escHtml(res.badge)} \u00B7 ${escHtml(res.lensLabel)}</span>
+      </div>
+
+      <div class="reading-prose" style="font-size:0.96rem;">
+        ${res.paragraphs.map(p => `<p>${interp(p)}</p>`).join("")}
+      </div>
+
+      <div class="quiet-note" style="font-size:0.86rem;">
+        ${interp(res.playbook)}
+      </div>
+    </div>
   `;
 }
 
 function renderSynastryTab() {
   const pA = state.profileA;
   const pB = state.profileB;
-  const links = state.synastry?.synastryLinks || [];
-  if (!pB || !links.length) {
-    return `<div class="almanac-card pad-card">Add a second chart in Birth &amp; Type to compare two charts together.</div>`;
-  }
-  const activeSyn = links.find(s => s.id === state.synastryId) || links[0];
-  const interp = txt => escHtml(canonicalInterp(txt));
-
-  return `
-    <div class="wheel-layout">
-      <div class="sticky-col almanac-card pad-card stack-md">
-        <div class="flex-between">
-          <span class="editorial-serif" style="font-size:1.05rem;font-weight:600;">Two Charts Together</span>
-          <div class="flex-wrap-gap" style="font-size:0.75rem;color:var(--ink-muted);">
-            <span><span style="display:inline-block;width:9px;height:9px;border-radius:9999px;border:2px solid var(--air);margin-right:4px;"></span>Inner: ${escHtml(pA.name)}</span>
-            <span><span style="display:inline-block;width:9px;height:9px;border-radius:9999px;border:2px solid var(--accent);margin-right:4px;"></span>Outer: ${escHtml(pB.name)}</span>
-          </div>
-        </div>
-        <div id="wheelStage" style="position:relative;">
-          ${renderSynastrySVG()}
-          <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
-        </div>
-        <p style="margin:0;font-size:0.75rem;text-align:center;color:var(--ink-muted);">Hover any planet or chord to inspect, or click to jump straight to that placement.</p>
+  if (!pB) {
+    return `
+      <div class="editorial-wrap">
+        <section class="together-invite-stage">
+          <div class="kicker-upper" style="color:var(--accent);">Together Mode</div>
+          <h2 class="editorial-title-lg editorial-serif" style="margin:0;">Compare Two Profiles</h2>
+          <p class="subtitle-muted" style="max-width:44ch;">
+            Walk through the same quick one-question setup for a partner, friend, or collaborator to unlock cross-system chemistry, communication translation, and shared transits.
+          </p>
+          <button type="button" data-action="start-together-onboarding" class="btn-primary" style="min-height:46px;padding:10px 22px;margin-top:6px;">
+            Start Together Setup &rarr;
+          </button>
+        </section>
       </div>
+    `;
+  }
 
-      <div class="stack-md">
-        <div class="almanac-card pad-card stack-md">
-          <div>
-            <div style="font-size:0.76rem;font-weight:700;color:var(--accent);">Shared Dynamics &amp; Interlock</div>
-            <h2 class="editorial-serif" style="margin:4px 0 0;font-size:1.45rem;">
-              ${escHtml(pA.name)} (${escHtml(pA.shortBadge)}) &amp; ${escHtml(pB.name)} (${escHtml(pB.shortBadge)})
-            </h2>
-          </div>
+  const isMagi = pA.effectiveHouseSystem === "magi";
+  const interp = txt => escHtml(canonicalInterp(txt));
+  const rm = pA.relationshipMultisystem;
+  const ctxMeta = RELATIONSHIP_CONTEXTS[normalizeRelationshipContext(state.relationshipContext)];
+  const traitsA = listProfileActiveTraits(pA);
+  const traitsB = listProfileActiveTraits(pB);
+  const cogBridge = rm?.cogBridge || buildCoupleCognitiveBridge(pA.mbti, pB.mbti, pA.name, pB.name, state.relationshipContext);
 
-          <div class="flex-wrap-gap">
-            ${links.map(s => `
-              <button type="button" data-action="select-synastry" data-id="${s.id}"
-                class="${activeSyn.id === s.id ? "almanac-pill-active" : "almanac-pill"} mini-pill">
-                ${interp(s.tag)}
-              </button>
-            `).join("")}
-          </div>
-
-          <div class="almanac-soft pad-card stack-md">
-            <div class="flex-between">
-              <h3 class="editorial-serif" style="margin:0;font-size:1.15rem;">${interp(activeSyn.title)}</h3>
-              <span class="badge-chip">Orb: ${escHtml(activeSyn.orb)}</span>
-            </div>
-            <div class="reading-prose"><p>${interp(activeSyn.body)}</p></div>
-            <div class="flex-wrap-gap">
-              <button type="button" data-action="switch-to-item" data-slot="a" data-id="${activeSyn.aNode}" class="almanac-pill ctrl-btn">
-                Read ${escHtml(pA.name)}'s ${escHtml(pA.items[activeSyn.aNode].name)} &rarr;
-              </button>
-              <button type="button" data-action="switch-to-item" data-slot="b" data-id="${activeSyn.bNode}" class="almanac-pill ctrl-btn">
-                Read ${escHtml(pB.name)}'s ${escHtml(pB.items[activeSyn.bNode].name)} &rarr;
-              </button>
-            </div>
-          </div>
+  const lensBarHtml = `
+    <section class="editorial-hero stack-md">
+      <div class="flex-between">
+        <div>
+          <div class="kicker-upper" style="color:var(--accent);">Relationship Portrait</div>
+          <h2 class="editorial-title-lg editorial-serif">${escHtml(pA.name)} &amp; ${escHtml(pB.name)}</h2>
+          <p class="subtitle-muted">${escHtml(ctxMeta.focusHint)}</p>
         </div>
-
-        <div class="stack-sm">
-          ${links.map(s => `
-            <button type="button" data-action="select-synastry" data-id="${s.id}"
-              class="${activeSyn.id === s.id ? "almanac-pill-active" : "almanac-card"} btn-rect"
-              style="width:100%;text-align:left;padding:13px 16px;cursor:pointer;">
-              <div class="flex-between">
-                <span style="font-size:0.88rem;font-weight:600;">${interp(s.title)}</span>
-                <span style="font-size:0.76rem;opacity:0.82;">${escHtml(s.aspectType)} (${escHtml(s.orb)})</span>
-              </div>
+        <div class="seg-clean" role="group" aria-label="Relationship Lens">
+          ${Object.values(RELATIONSHIP_CONTEXTS).map(rc => `
+            <button type="button" data-action="set-rel-context" data-ctx="${rc.id}"
+              class="seg-clean-btn ${state.relationshipContext === rc.id ? "active" : ""}">
+              ${escHtml(rc.label)}
             </button>
           `).join("")}
         </div>
       </div>
+
+      ${(rm?.overview || []).length
+        ? `<div class="reading-prose">
+            ${rm.overview.map(p => `<p>${interp(p)}</p>`).join("")}
+          </div>`
+        : ""}
+
+      ${(rm?.takeaways || []).length
+        ? `<div class="cards-grid-3 editorial-rule" style="padding-top:22px;margin-top:8px;">
+            ${rm.takeaways.map((t, i) => `
+              <div class="stagger-item stack-xs" style="--stagger-i:${Math.min(i, 6)};">
+                <div class="flex-between">
+                  <span class="kicker-upper" style="color:var(--accent);">${escHtml(t.num)}</span>
+                  <span class="tag-badge">${escHtml(t.badge)}</span>
+                </div>
+                <strong class="editorial-serif" style="font-size:1.08rem;">${escHtml(t.title)}</strong>
+                <p style="margin:0;font-size:0.89rem;line-height:1.58;color:var(--ink-muted);">${interp(t.body)}</p>
+              </div>
+            `).join("")}
+          </div>`
+        : ""}
+    </section>
+  `;
+
+  const crossLabHtml = traitsA.length && traitsB.length
+    ? `<section id="relCrossLab" class="editorial-rule stack-md">
+        <div class="flex-between">
+          <div>
+            <div class="kicker-upper" style="color:var(--air);">Interactive Cross-Reference Explorer</div>
+            <h3 class="editorial-section-title editorial-serif">Compare Any Two Traits</h3>
+            <p class="subtitle-muted">Pick a curated comparison or select one trait from ${escHtml(pA.name)} and one from ${escHtml(pB.name)}.</p>
+          </div>
+          <button type="button" data-action="open-modal" class="btn-quiet-sm">Edit People</button>
+        </div>
+
+        ${(rm?.presets || []).length
+          ? `<div class="preset-chip-rail" aria-label="Curated Pair Comparisons">
+              ${rm.presets.map(pr => {
+                const active = state.relCrossKeyA === pr.keyA && state.relCrossKeyB === pr.keyB;
+                return `
+                  <button type="button" data-action="pick-rel-preset" data-ka="${escAttr(pr.keyA)}" data-kb="${escAttr(pr.keyB)}"
+                    class="placement-chip ${active ? "active" : ""}">
+                    ${escHtml(pr.label)}
+                  </button>
+                `;
+              }).join("")}
+            </div>`
+          : ""}
+
+        <div class="trait-explorer-grid">
+          <div class="trait-rail-col">
+            <div class="kicker-upper" style="color:var(--accent);">${escHtml(pA.name)}'s Trait</div>
+            <div class="trait-rail" data-rail="rel-a">
+              ${traitsA.map(t => `
+                <button type="button" data-action="pick-rel-trait" data-side="a" data-key="${escAttr(t.key)}"
+                  class="trait-pill ${state.relCrossKeyA === t.key ? "active" : ""}">
+                  <span class="trait-dot" style="--dot-col:${TRAIT_DOT_COLOR[t.group] || "var(--accent)"};"></span>
+                  <span>${escHtml(t.shortPill)}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="trait-rail-col">
+            <div class="kicker-upper" style="color:var(--air);">${escHtml(pB.name)}'s Trait</div>
+            <div class="trait-rail" data-rail="rel-b">
+              ${traitsB.map(t => `
+                <button type="button" data-action="pick-rel-trait" data-side="b" data-key="${escAttr(t.key)}"
+                  class="trait-pill ${state.relCrossKeyB === t.key ? "active-b" : ""}">
+                  <span class="trait-dot" style="--dot-col:${TRAIT_DOT_COLOR[t.group] || "var(--air)"};"></span>
+                  <span>${escHtml(t.shortPill)}</span>
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        </div>
+
+        <div id="relCrossResultMount">${renderRelCrossResultHtml(pA, pB)}</div>
+      </section>`
+    : "";
+
+  const cogBridgeDrawer = cogBridge
+    ? renderGridDrawer({
+        id: "rel-cog-bridge",
+        title: `Mind \u00D7 Mind Translation (${pA.mbti} & ${pB.mbti})`,
+        subtitle: `${cogBridge.sharedFunctions.length} shared cognitive tools`,
+        surface: true,
+        bodyHtml: `<div class="stack-md">
+          <div class="reading-prose">
+            <p>${escHtml(cogBridge.shorthand)}</p>
+            <p>${escHtml(cogBridge.repairNote)}</p>
+          </div>
+          ${cogBridge.bridges.length
+            ? `<div class="cards-grid-2">
+                ${cogBridge.bridges.map(b => `
+                  <div class="stack-xs" style="padding:8px 2px;">
+                    <strong style="font-size:0.86rem;color:var(--accent);">${escHtml(b.pair)}</strong>
+                    <p style="margin:0;font-size:0.87rem;line-height:1.55;">${escHtml(b.note)}</p>
+                  </div>
+                `).join("")}
+              </div>`
+            : ""}
+        </div>`
+      })
+    : "";
+
+  const driveAndInstDrawer = (rm?.driveSection || rm?.instinctSection)
+    ? renderGridDrawer({
+        id: "rel-drive-inst",
+        title: "Drive & Everyday Priorities Comparison",
+        subtitle: [rm.driveSection?.headline, rm.instinctSection?.headline].filter(Boolean).join(" \u00B7 "),
+        surface: true,
+        bodyHtml: `<div class="${rm.driveSection && rm.instinctSection ? "cards-grid-2" : "stack-md"}">
+          ${rm.driveSection
+            ? `<div class="stack-xs">
+                <div class="kicker-upper" style="color:var(--fire);">Drive \u00D7 Drive (Enneagram)</div>
+                <strong class="editorial-serif" style="font-size:1.12rem;">${escHtml(rm.driveSection.headline)}</strong>
+                <div class="reading-prose" style="font-size:0.94rem;">
+                  ${rm.driveSection.paragraphs.map(pr => `<p>${interp(pr)}</p>`).join("")}
+                </div>
+              </div>`
+            : ""}
+          ${rm.instinctSection
+            ? `<div class="stack-xs">
+                <div class="kicker-upper" style="color:var(--earth);">Priorities \u00D7 Priorities</div>
+                <strong class="editorial-serif" style="font-size:1.12rem;">${escHtml(rm.instinctSection.headline)}</strong>
+                <div class="reading-prose" style="font-size:0.94rem;">
+                  ${rm.instinctSection.paragraphs.map(pr => `<p>${interp(pr)}</p>`).join("")}
+                </div>
+              </div>`
+            : ""}
+        </div>`
+      })
+    : "";
+
+  let skyDrawersHtml = "";
+  const bothHaveSky = !pA.isTypologyOnly && !pB.isTypologyOnly && pA.items && pB.items;
+  if (bothHaveSky) {
+    const chords = (state.synastry?.wheelChords || []).map(c => ({
+      ...c,
+      label: canonicalInterp(c.label)
+    }));
+    const biWheelSvg = renderConcentricBiWheelSVG({
+      innerProfile: pA,
+      outerItemsMap: pB.items,
+      innerLabel: pA.name,
+      outerLabel: pB.name,
+      chords,
+      activeChordId: state.synastryId,
+      chordAction: "select-synastry",
+      outerNodeAction: "switch-b"
+    });
+
+    if (isMagi && state.magiCouple?.readings) {
+      const mr = state.magiCouple.readings;
+      const allMagiBody = `
+        <div class="stack-sm">
+          ${mr.chironCards.map(c => `
+            <div class="chapter-row stack-xs">
+              <div class="flex-between">
+                <strong class="editorial-serif" style="font-size:1.06rem;">${interp(c.title)}</strong>
+                <span class="tag-badge tag-accent">${escHtml(c.badge)}</span>
+              </div>
+              <div class="meta-line" style="font-size:0.78rem;">${escHtml(c.pill)}</div>
+              <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(c.body)}</p></div>
+            </div>
+          `).join("")}
+          ${mr.polygonCards.map(c => `
+            <div class="chapter-row stack-xs">
+              <div class="flex-between">
+                <strong class="editorial-serif" style="font-size:1.06rem;">${interp(c.title)}</strong>
+                <span class="meta-line" style="font-size:0.78rem;">${escHtml(c.pill)}</span>
+              </div>
+              <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(c.body)}</p></div>
+            </div>
+          `).join("")}
+          ${mr.saturnCards.map(c => `
+            <div class="chapter-row stack-xs">
+              <strong style="font-size:0.96rem;">${interp(c.title)}</strong>
+              <div class="meta-line" style="font-size:0.77rem;">Pacing Check \u00B7 ${escHtml(c.pill)}</div>
+              <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(c.body)}</p></div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+      skyDrawersHtml = `
+        ${renderGridDrawer({
+          id: "rel-sky-magi",
+          title: "Sky \u00D7 Sky \u00B7 Magi Combined Geometry",
+          subtitle: "Warmth, recognition, and shared symmetry",
+          badge: `${mr.chironCards.length + mr.polygonCards.length + mr.saturnCards.length}`,
+          surface: true,
+          bodyHtml: allMagiBody
+        })}
+        ${renderGridDrawer({
+          id: "rel-biwheel",
+          title: `Combined Concentric Bi-Wheel (${pA.name} & ${pB.name})`,
+          surface: true,
+          bodyHtml: `<div id="wheelStage" style="position:relative;margin-top:8px;">
+            ${biWheelSvg}
+            <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+          </div>`
+        })}
+      `;
+    } else {
+      const links = state.synastry?.synastryLinks || [];
+      skyDrawersHtml = links.length
+        ? `${renderGridDrawer({
+            id: "rel-sky-aspects",
+            title: "Sky \u00D7 Sky \u00B7 Cross-Chart Connections",
+            subtitle: "Five key geometric links between both charts",
+            badge: `${links.length}`,
+            surface: true,
+            bodyHtml: `<div>
+              ${links.map(s => `
+                <div class="chapter-row stack-xs">
+                  <div class="flex-between">
+                    <strong class="editorial-serif" style="font-size:1.08rem;">${interp(s.title)}</strong>
+                    <span class="meta-line" style="font-size:0.79rem;">${escHtml(s.aspectType)} \u00B7 within ${escHtml(s.orb)}</span>
+                  </div>
+                  <div class="reading-prose" style="font-size:0.95rem;"><p>${interp(s.body)}</p></div>
+                  <div class="flex-wrap-gap" style="gap:14px;">
+                    <button type="button" data-action="switch-to-item" data-slot="a" data-id="${s.aNode}" class="btn-text-link" style="font-size:0.8rem;">
+                      ${escHtml(pA.name)}'s ${escHtml(pA.items[s.aNode].name)} &rarr;
+                    </button>
+                    <button type="button" data-action="switch-to-item" data-slot="b" data-id="${s.bNode}" class="btn-text-link" style="font-size:0.8rem;">
+                      ${escHtml(pB.name)}'s ${escHtml(pB.items[s.bNode].name)} &rarr;
+                    </button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>`
+          })}
+          ${renderGridDrawer({
+            id: "rel-biwheel",
+            title: `Two-Person Concentric Bi-Wheel (${pA.name} inner \u00B7 ${pB.name} outer)`,
+            surface: true,
+            bodyHtml: `<div id="wheelStage" style="position:relative;margin-top:8px;">
+              ${biWheelSvg}
+              <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+            </div>`
+          })}`
+        : "";
+    }
+  }
+
+  return `
+    <div class="editorial-wrap editorial-flow">
+      ${lensBarHtml}
+      ${crossLabHtml}
+      <section class="stack-sm">
+        ${cogBridgeDrawer}
+        ${driveAndInstDrawer}
+        ${skyDrawersHtml}
+      </section>
     </div>
   `;
 }
 
+// ============================================================================
+// Hover Tooltips
+// ============================================================================
+
 function attachWheelTooltips() {
-  const stage = document.getElementById("wheelStage");
-  const tip = document.getElementById("wheelTooltip");
-  if (!stage || !tip) return;
   const canHover = window.matchMedia && window.matchMedia("(hover: hover)").matches;
   if (!canHover) return;
 
-  function positionTip(ev) {
-    const rect = stage.getBoundingClientRect();
-    const tipW = 248;
-    const tipH = tip.offsetHeight || 110;
-    let left = ev.clientX - rect.left + 14;
-    let top = ev.clientY - rect.top - tipH - 12;
-    if (left + tipW > rect.width - 8) left = Math.max(8, ev.clientX - rect.left - tipW - 14);
-    if (left < 8) left = 8;
-    if (top < 8) top = Math.min(rect.height - tipH - 8, ev.clientY - rect.top + 16);
-    tip.style.left = `${left.toFixed(0)}px`;
-    tip.style.top = `${top.toFixed(0)}px`;
-  }
+  for (const stageId of ["wheelStage", "timelineStage"]) {
+    const stage = document.getElementById(stageId);
+    if (!stage) continue;
+    let tip = stage.querySelector(".wheel-tooltip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "wheel-tooltip";
+      tip.setAttribute("aria-hidden", "true");
+      stage.appendChild(tip);
+    }
 
-  stage.querySelectorAll("[data-tip-title]").forEach(el => {
-    el.addEventListener("pointerenter", ev => {
-      if (ev.pointerType && ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
-      const title = el.getAttribute("data-tip-title") || "";
-      const meaning = el.getAttribute("data-tip-meaning") || "";
-      const placement = el.getAttribute("data-tip-placement") || "";
-      const hint = el.getAttribute("data-tip-hint") || "";
-      tip.innerHTML = `
-        <div style="font-size:0.76rem;font-weight:700;color:var(--accent);">${escHtml(title)}</div>
-        <div style="font-size:0.76rem;margin-top:4px;line-height:1.38;">${escHtml(meaning)}</div>
-        ${placement ? `<div style="font-size:0.7rem;margin-top:5px;color:var(--ink-muted);">${escHtml(placement)}</div>` : ""}
-        ${hint ? `<div style="font-size:0.7rem;margin-top:4px;font-weight:600;color:var(--air);">${escHtml(hint)}</div>` : ""}
-      `;
-      tip.classList.add("visible");
-      positionTip(ev);
+    const positionTip = ev => {
+      const rect = stage.getBoundingClientRect();
+      const tipW = 244;
+      const tipH = tip.offsetHeight || 110;
+      let left = ev.clientX - rect.left + 14;
+      let top = ev.clientY - rect.top - tipH - 12;
+      if (left + tipW > rect.width - 8) left = Math.max(8, ev.clientX - rect.left - tipW - 14);
+      if (left < 8) left = 8;
+      if (top < 8) top = Math.min(rect.height - tipH - 8, ev.clientY - rect.top + 16);
+      tip.style.left = `${left.toFixed(0)}px`;
+      tip.style.top = `${top.toFixed(0)}px`;
+    };
+
+    stage.querySelectorAll("[data-tip-title]").forEach(el => {
+      el.addEventListener("pointerenter", ev => {
+        if (ev.pointerType && ev.pointerType !== "mouse" && ev.pointerType !== "pen") return;
+        const title = el.getAttribute("data-tip-title") || "";
+        const meaning = el.getAttribute("data-tip-meaning") || "";
+        const placement = el.getAttribute("data-tip-placement") || "";
+        const hint = el.getAttribute("data-tip-hint") || "";
+        tip.innerHTML = `
+          <div style="font-size:0.78rem;font-weight:700;color:var(--accent);">${escHtml(title)}</div>
+          <div style="font-size:0.77rem;margin-top:4px;line-height:1.4;">${escHtml(meaning)}</div>
+          ${placement ? `<div style="font-size:0.72rem;margin-top:5px;color:var(--ink-muted);">${escHtml(placement)}</div>` : ""}
+          ${hint ? `<div style="font-size:0.71rem;margin-top:4px;font-weight:600;color:var(--air);">${escHtml(hint)}</div>` : ""}
+        `;
+        tip.classList.add("visible");
+        positionTip(ev);
+      });
+      el.addEventListener("pointermove", ev => {
+        if (tip.classList.contains("visible")) positionTip(ev);
+      });
+      el.addEventListener("pointerleave", () => tip.classList.remove("visible"));
     });
-    el.addEventListener("pointermove", ev => {
-      if (tip.classList.contains("visible")) positionTip(ev);
-    });
-    el.addEventListener("pointerleave", () => tip.classList.remove("visible"));
-  });
+  }
 }
 
 // ============================================================================
-// Setup Modal: Clean Blank User Drafts + Zero Focus-Losing DOM Wipes
+// Setup Modal: Calm 3-Section Rhythm, Lazy 32,500-City Search, Plain-English Timezones
 // ============================================================================
 
-function openSetupModal({ forceMode = null, forceSlot = null } = {}) {
+function openSetupModal({ forceMode = null, forceSlot = null, openFinder = false } = {}) {
+  closeProfilePopover({ silent: true });
+  closeDetailDrawer();
   state.modalOpen = true;
   state.modalError = "";
+  state.showManualTzOverride = false;
   state.modalMode = forceMode || state.mode;
   state.modalSlot = forceSlot || (state.modalMode === "couple" ? state.activeSlot : "a");
+  if (openFinder) state.showMbtiHelper = true;
 
-  // CRITICAL FIX: Never copy Carl Sagan / Le Guin sample presets into a user's blank setup form!
-  if (state.isSamplePreview) {
-    state.draftA = cleanBlankDraft();
-    state.draftB = cleanBlankDraft();
-  } else {
-    state.draftA = state.inputA && !state.inputA.isSample ? cloneObj(state.inputA) : cleanBlankDraft();
-    state.draftB = state.inputB && !state.inputB.isSample ? cloneObj(state.inputB) : cleanBlankDraft();
-  }
+  state.draftA = state.inputA ? cloneObj(state.inputA) : cleanBlankDraft();
+  state.draftB = state.inputB ? cloneObj(state.inputB) : cleanBlankDraft();
 
   renderSetupModal();
+
+  if (!appData.citiesLoaded) {
+    ensureCitiesLoaded().then(() => {
+      if (state.modalOpen) refreshModalDynamicState();
+    });
+  }
 }
 
 function getActiveDraft() {
@@ -1404,11 +2595,12 @@ function applyPickedCityToDraft(d, picked, { resetManualOffset = true } = {}) {
   d.hasManualCoords = false;
   if (resetManualOffset) {
     d.manualOffsetMinutes = null;
+    d.manualTzCode = "";
   }
 }
 
 function tryAutoResolveDraftCity(d, { updateDom = true } = {}) {
-  if (!d || d.timeUnknown || d.cityResolved || d.hasManualCoords) return;
+  if (!d || d.timeUnknown || d.cityResolved || d.hasManualCoords || !appData.citiesLoaded) return;
   const q = String(d.cityLabel || "").trim();
   if (q.length < 2) return;
   const match = matchBestCity(q, appData.cities);
@@ -1429,8 +2621,14 @@ function tryAutoResolveDraftCity(d, { updateDom = true } = {}) {
 
 function validateDraft(d, slotName) {
   const prefix = state.modalMode === "couple" ? `${slotName}: ` : "";
+  if (d.birthSkipped) {
+    if (!hasAtLeastOneActiveMetric(d)) {
+      return `${prefix}Add at least one layer (Birth Date, Myers-Briggs, Enneagram, or Priorities).`;
+    }
+    return "";
+  }
   if (!d.dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)) {
-    return `${prefix}Please enter a valid Birth Date (YYYY-MM-DD).`;
+    return `${prefix}Please enter a valid Birth Date (YYYY-MM-DD), or check "Skip Birth Chart".`;
   }
   const year = Number(d.dateStr.slice(0, 4));
   if (year < 1920 || year > 2035) {
@@ -1438,30 +2636,49 @@ function validateDraft(d, slotName) {
   }
   if (!d.timeUnknown) {
     if (!d.timeStr || !/^\d{1,2}:\d{2}$/.test(d.timeStr.trim())) {
-      return `${prefix}Please enter your Birth Time, or check "Exact time unknown".`;
+      return `${prefix}Please enter your Birth Time, or check "Unknown time".`;
     }
     const hasValidCoords = (d.cityResolved || d.hasManualCoords) &&
       d.lat !== null && d.lon !== null &&
       Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lon));
     if (!hasValidCoords) {
-      return `${prefix}Please choose a Birth City (for your Rising sign and timezone), or check "Exact time unknown".`;
+      return `${prefix}Please choose a Birth City (for timezone and Rising sign), or check "Unknown time".`;
     }
     if (d.hasManualCoords && !d.cityResolved && !d.ianaTz && d.manualOffsetMinutes === null) {
-      return `${prefix}Please choose a Timezone UTC override when using custom coordinates without a matched city.`;
+      return `${prefix}Please select your birth timezone below when entering custom coordinates without a matched city.`;
     }
   }
   return "";
 }
 
-function computeLivePreviewSummary(d) {
-  if (!d || !d.dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)) {
-    return "Enter your name, birth date, time, and city above to preview your Sun, Moon, and Rising signs.";
+function renderLiveModalPreviewHtml(d) {
+  if (!d) return "";
+  if (d.birthSkipped) {
+    const dispName = resolveDisplayLabel(d, state.modalMode, state.modalSlot);
+    const pills = [
+      d.mbti ? d.mbti : "",
+      d.ennCore ? (d.ennWing || `Type ${d.ennCore}`) : "",
+      d.instinct || ""
+    ].filter(Boolean);
+    return `
+      <div class="kicker-upper" style="color:var(--accent);">${escHtml(dispName)} \u00B7 Personality-Only Preview</div>
+      <div class="preview-pills-row">
+        ${pills.length
+          ? pills.map(p => `<span class="preview-mini-pill">${escHtml(p)}</span>`).join("")
+          : `<span class="preview-mini-pill">Select at least one personality layer below</span>`}
+      </div>
+    `;
+  }
+  if (!d.dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)) {
+    return `<div>Enter your birth date, time, and city above to preview your chart placements.</div>`;
   }
   const year = Number(d.dateStr.slice(0, 4));
   if (year < 1920 || year > 2035) {
-    return "Enter a birth year between 1920 and 2035.";
+    return `<div>Enter a birth year between 1920 and 2035.</div>`;
   }
   const dispName = resolveDisplayLabel(d, state.modalMode, state.modalSlot);
+  const Astronomy = globalThis.Astronomy || window.Astronomy;
+
   if (d.timeUnknown) {
     const resolved = resolveBirthUtc({
       dateStr: d.dateStr,
@@ -1470,35 +2687,72 @@ function computeLivePreviewSummary(d) {
       ianaTz: d.ianaTz,
       manualOffsetMinutes: d.manualOffsetMinutes
     });
-    const bodies = computeBodies(window.Astronomy, resolved.utcDate, appData.chironTable);
-    return `Live Check: ${dispName} \u00B7 \u2609 ${bodies.sun.signLabel} Sun \u00B7 \u263D ${bodies.moon.signLabel} Moon (\u00B16\u00B0) \u00B7 Solar Whole-Sign Mode`;
+    const bodies = computeBodies(Astronomy, resolved.utcDate, appData.chironTable);
+    if (d.houseSystem === "magi") {
+      const helio = computeHelioBodies(Astronomy, resolved.utcDate, appData.chironTable, bodies);
+      return `
+        <div class="kicker-upper" style="color:var(--accent);">${escHtml(dispName)} \u00B7 Live Preview</div>
+        <div class="preview-pills-row">
+          <span class="preview-mini-pill">\u2609\uFE0E ${escHtml(bodies.sun.signLabel)} Sun</span>
+          <span class="preview-mini-pill">\u2295\uFE0E ${escHtml(helio.earth.signLabel)} Earth</span>
+          <span class="preview-mini-pill">Magi Geometry</span>
+        </div>
+      `;
+    }
+    return `
+      <div class="kicker-upper" style="color:var(--accent);">${escHtml(dispName)} \u00B7 Live Preview</div>
+      <div class="preview-pills-row">
+        <span class="preview-mini-pill">\u2609\uFE0E ${escHtml(bodies.sun.signLabel)} Sun</span>
+        <span class="preview-mini-pill">\u263D\uFE0E ${escHtml(bodies.moon.signLabel)} Moon (\u00B16\u00B0)</span>
+        <span class="preview-mini-pill">Solar Whole-Sign</span>
+      </div>
+    `;
   }
+
   if (!d.timeStr || !/^\d{1,2}:\d{2}$/.test(d.timeStr.trim())) {
-    return "Enter your Birth Time (or check 'Exact time unknown') to calculate your Rising sign.";
+    return `<div>Enter your Birth Time (or check "Unknown time") to calculate your Rising sign.</div>`;
   }
   const hasCoords = (d.cityResolved || d.hasManualCoords) && d.lat !== null && d.lon !== null;
   if (!hasCoords) {
-    return "Type and select your Birth City to calculate your exact Rising sign and timezone.";
+    return `<div>Pick your Birth City so timezone and Rising degree resolve automatically.</div>`;
   }
   const resolved = resolveBirthUtc({
     dateStr: d.dateStr,
     timeStr: d.timeStr,
     timeUnknown: false,
     ianaTz: d.ianaTz || "UTC",
-    manualOffsetMinutes: d.manualOffsetMinutes
+    manualOffsetMinutes: d.manualOffsetMinutes,
+    manualTzCode: d.manualTzCode || ""
   });
-  const bodies = computeBodies(window.Astronomy, resolved.utcDate, appData.chironTable);
-  const houses = computeAnglesAndHouses(window.Astronomy, resolved.utcDate, {
+  const bodies = computeBodies(Astronomy, resolved.utcDate, appData.chironTable);
+  if (d.houseSystem === "magi") {
+    const helio = computeHelioBodies(Astronomy, resolved.utcDate, appData.chironTable, bodies);
+    return `
+      <div class="kicker-upper" style="color:var(--accent);">${escHtml(dispName)} \u00B7 ${escHtml(formatFriendlyTime(d.timeStr))} (${escHtml(resolved.shortTzTag || resolved.offsetLabel)})</div>
+      <div class="preview-pills-row">
+        <span class="preview-mini-pill">\u2609\uFE0E ${escHtml(bodies.sun.signLabel)} Sun</span>
+        <span class="preview-mini-pill">\u263D\uFE0E ${escHtml(bodies.moon.signLabel)} Moon</span>
+        <span class="preview-mini-pill">\u2295\uFE0E ${escHtml(helio.earth.signLabel)} Earth</span>
+      </div>
+    `;
+  }
+  const houses = computeAnglesAndHouses(Astronomy, resolved.utcDate, {
     latDeg: Number(d.lat),
     lonEastDeg: Number(d.lon),
     houseSystem: d.houseSystem || "placidus",
     timeUnknown: false,
     bodies
   });
-  return `Live Check: ${dispName} \u00B7 \u2609 ${bodies.sun.signLabel} Sun \u00B7 \u263D ${bodies.moon.signLabel} Moon \u00B7 \u2197 ${houses.ascItem.signLabel} Rising (${formatFriendlyTime(d.timeStr)}, ${resolved.offsetLabel})`;
+  return `
+    <div class="kicker-upper" style="color:var(--accent);">${escHtml(dispName)} \u00B7 ${escHtml(formatFriendlyTime(d.timeStr))} (${escHtml(resolved.shortTzTag || resolved.offsetLabel)})</div>
+    <div class="preview-pills-row">
+      <span class="preview-mini-pill">\u2609\uFE0E ${escHtml(bodies.sun.signLabel)} Sun</span>
+      <span class="preview-mini-pill">\u263D\uFE0E ${escHtml(bodies.moon.signLabel)} Moon</span>
+      <span class="preview-mini-pill">\u2197 ${escHtml(houses.ascItem.signLabel)} Rising</span>
+    </div>
+  `;
 }
 
-// Surgical in-place DOM updates inside the modal (NEVER wipes focus or partial date/time typing!)
 function refreshModalDynamicState() {
   const d = getActiveDraft();
   if (!d) return;
@@ -1512,62 +2766,111 @@ function refreshModalDynamicState() {
   }
   if (timeHint) {
     timeHint.textContent = d.timeUnknown
-      ? "Uses Solar Whole-Sign mode without guessing a Rising sign."
-      : "Local birth-certificate time (double-check AM vs. PM).";
+      ? (d.houseSystem === "magi"
+          ? "Magi Geometry uses zero houses, so planets and Sun-centered coordinates stay exact."
+          : "Uses Solar Whole-Sign houses without guessing a Rising sign.")
+      : "Birth-certificate time (double-check AM vs. PM).";
   }
   if (cityBlock) {
     cityBlock.classList.toggle("hidden", Boolean(d.timeUnknown));
   }
 
-  // Slot tab button titles in Couple Mode
   const tabA = document.getElementById("modalSlotBtnA");
   const tabB = document.getElementById("modalSlotBtnB");
   if (tabA) tabA.textContent = `1. ${state.draftA.label.trim() || "Person 1"}`;
   if (tabB) tabB.textContent = `2. ${state.draftB.label.trim() || "Person 2"}`;
 
-  // City status & UTC offset badge
   const cityStatus = document.getElementById("cityStatusLine");
   if (cityStatus) {
-    if (d.cityResolved && d.cityLabel) {
+    if (!appData.citiesLoaded) {
+      cityStatus.className = "city-status-pending";
+      cityStatus.textContent = "Loading 32,500-city directory...";
+    } else if (d.cityResolved && d.cityLabel) {
       cityStatus.className = "city-status-ok";
-      cityStatus.textContent = `\u2713 Matched: ${d.cityLabel} (${Number(d.lat).toFixed(2)}\u00B0, ${Number(d.lon).toFixed(2)}\u00B0 \u00B7 ${d.ianaTz})`;
+      cityStatus.textContent = `\u2713 ${d.cityLabel} (${Number(d.lat).toFixed(2)}\u00B0, ${Number(d.lon).toFixed(2)}\u00B0)`;
     } else if (d.hasManualCoords && d.lat !== null && d.lon !== null) {
       cityStatus.className = "city-status-ok";
       cityStatus.textContent = `\u2713 Custom coordinates: ${Number(d.lat).toFixed(2)}\u00B0, ${Number(d.lon).toFixed(2)}\u00B0`;
     } else if (String(d.cityLabel || "").trim().length >= 2 && searchCities(d.cityLabel, appData.cities, 1).length === 0) {
       cityStatus.className = "city-status-pending";
-      cityStatus.textContent = "Town not in quick index: pick the nearest major city in your birth timezone, or enter Latitude, Longitude & Timezone override in Advanced Options.";
+      cityStatus.textContent = "Town not found: pick a nearby city in your birth timezone, or enter Latitude & Longitude in More Options.";
     } else {
       cityStatus.className = "city-status-pending";
-      cityStatus.textContent = "Start typing a city and pick from the list (or include state/country, e.g. Chicago, IL).";
+      cityStatus.textContent = "Start typing a town or city (5,000+ pop) and pick from the list.";
     }
   }
 
-  const resolvedUtc = d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr)
+  const hasValidDate = Boolean(d.dateStr && /^\d{4}-\d{2}-\d{2}$/.test(d.dateStr));
+  const resolvedUtc = hasValidDate
     ? resolveBirthUtc({
         dateStr: d.dateStr,
         timeStr: d.timeStr || "12:00",
         timeUnknown: d.timeUnknown,
         ianaTz: d.ianaTz || "UTC",
-        manualOffsetMinutes: d.manualOffsetMinutes
+        manualOffsetMinutes: d.manualOffsetMinutes,
+        manualTzCode: d.manualTzCode || ""
       })
-    : { offsetLabel: d.ianaTz ? `Auto (${d.ianaTz})` : "Select city first", isPre1970: false, isAmbiguousFold: false };
+    : null;
 
-  const utcBadge = document.getElementById("utcResolvedBadge");
-  if (utcBadge) {
-    utcBadge.textContent = `Timezone: ${resolvedUtc.offsetLabel}${d.ianaTz && d.manualOffsetMinutes === null ? ` (${d.ianaTz})` : ""}`;
+  const tzConfirmEl = document.getElementById("tzConfirmLine");
+  if (tzConfirmEl) {
+    if (d.manualOffsetMinutes !== null) {
+      const manOpt = findManualTimezoneOption(d.manualTzCode, d.manualOffsetMinutes);
+      const manText = manOpt ? manOpt.label : (resolvedUtc?.humanTzLabel || "Manual Offset");
+      tzConfirmEl.innerHTML = `Timezone set manually: <strong>${escHtml(manText)}</strong>`;
+      tzConfirmEl.classList.remove("hidden");
+    } else if (d.cityResolved && d.ianaTz && resolvedUtc) {
+      tzConfirmEl.innerHTML = `Timezone set automatically from city &amp; date: <strong>${escHtml(resolvedUtc.humanTzLabel)}</strong>`;
+      tzConfirmEl.classList.remove("hidden");
+    } else if (d.cityResolved && d.ianaTz) {
+      tzConfirmEl.textContent = "City matched; enter your Birth Date above so Standard or Daylight Saving Time sets automatically.";
+      tzConfirmEl.classList.remove("hidden");
+    } else if (d.hasManualCoords && !d.cityResolved) {
+      tzConfirmEl.textContent = "Custom coordinates entered: select your birth timezone below.";
+      tzConfirmEl.classList.remove("hidden");
+    } else {
+      tzConfirmEl.textContent = "";
+      tzConfirmEl.classList.add("hidden");
+    }
   }
-  const utcAutoOpt = document.getElementById("utcAutoOpt");
-  if (utcAutoOpt) {
-    utcAutoOpt.textContent = `Auto DST (${d.ianaTz || "UTC"})`;
+
+  const forceManualForCoords = Boolean(d.hasManualCoords && !d.cityResolved && !d.ianaTz);
+  const showManualDrawer = Boolean(state.showManualTzOverride || d.manualOffsetMinutes !== null || forceManualForCoords);
+
+  const tzDrawerEl = document.getElementById("tzManualDrawer");
+  if (tzDrawerEl) tzDrawerEl.classList.toggle("hidden", !showManualDrawer);
+  const tzAdjustRowEl = document.getElementById("tzAdjustRow");
+  if (tzAdjustRowEl) tzAdjustRowEl.classList.toggle("hidden", forceManualForCoords);
+  const tzToggleBtn = document.getElementById("tzManualToggleBtn");
+  if (tzToggleBtn) {
+    tzToggleBtn.textContent = showManualDrawer
+      ? "Hide manual timezone options"
+      : "Adjust timezone or Daylight Saving manually";
   }
+  const tzResetBtn = document.getElementById("tzResetAutoBtn");
+  if (tzResetBtn) tzResetBtn.classList.toggle("hidden", d.manualOffsetMinutes === null || forceManualForCoords);
+
   const utcWarn = document.getElementById("utcWarningNote");
   if (utcWarn) {
-    const showWarn = Boolean((resolvedUtc.isPre1970 || resolvedUtc.isAmbiguousFold) && !d.timeUnknown && d.dateStr);
-    utcWarn.classList.toggle("hidden", !showWarn);
+    const showWarn = Boolean(
+      resolvedUtc &&
+      (resolvedUtc.isPre1970 || resolvedUtc.isAmbiguousFold) &&
+      !d.timeUnknown &&
+      d.manualOffsetMinutes === null &&
+      (d.cityResolved || d.ianaTz)
+    );
+    if (showWarn && resolvedUtc.isPre1970) {
+      utcWarn.textContent = "Before 1970, local Daylight Saving rules varied by town rather than following uniform statewide dates. We applied the regional historical record above; if your birth certificate notes a specific Standard or Daylight time, you can adjust it manually.";
+      utcWarn.classList.remove("hidden");
+    } else if (showWarn && resolvedUtc.isAmbiguousFold) {
+      utcWarn.textContent = "Clocks shifted for Daylight Saving Time on this date. If your birth took place right around the overnight clock change, you can confirm Standard or Daylight time manually.";
+      utcWarn.classList.remove("hidden");
+    } else {
+      utcWarn.textContent = "";
+      utcWarn.classList.add("hidden");
+    }
   }
 
-  // Wing dropdown options (only update when core type changed)
   const wingEl = document.getElementById("inpWing");
   if (wingEl) {
     const coreKey = String(d.ennCore || "");
@@ -1576,13 +2879,12 @@ function refreshModalDynamicState() {
       const wings = d.ennCore && ENNEAGRAM_CORES[d.ennCore] ? ENNEAGRAM_CORES[d.ennCore].wings : [];
       wingEl.disabled = wings.length === 0;
       wingEl.innerHTML = [
-        `<option value="">Balanced / Unspecified Wing</option>`,
+        `<option value="">Balanced / Unspecified</option>`,
         ...wings.map(w => `<option value="${w}" ${d.ennWing === w ? "selected" : ""}>${w} \u00B7 ${escHtml(WING_HINTS[w])}</option>`)
       ].join("");
     }
   }
 
-  // Error banner
   const errEl = document.getElementById("modalErrorBanner");
   if (errEl) {
     if (state.modalError) {
@@ -1593,16 +2895,59 @@ function refreshModalDynamicState() {
     }
   }
 
-  // Live preview strip
   const previewEl = document.getElementById("liveModalPreview");
   if (previewEl) {
-    previewEl.textContent = computeLivePreviewSummary(d);
+    previewEl.innerHTML = renderLiveModalPreviewHtml(d);
   }
+}
+
+function renderTwoStepFunctionFinderHtml() {
+  if (!state.showMbtiHelper) return "";
+  const candidates = matchTypesFromFunctionPair(state.finderPerceiving, state.finderJudging);
+  return `
+    <div style="margin-top:10px;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-soft);" class="stack-sm">
+      <div>
+        <strong style="font-size:0.84rem;color:var(--accent);">2-Step Cognitive Function Finder</strong>
+        <div class="field-hint">Avoids J/P quiz mistyping by comparing how you take in information with how you weigh calls.</div>
+      </div>
+
+      <div>
+        <label class="field-label" for="finderPercSel">1. What do you notice first?</label>
+        <select id="finderPercSel" class="select-box" style="font-size:0.85rem;">
+          ${PERCEIVING_FINDER_OPTIONS.map(o => `<option value="${o.code}" ${state.finderPerceiving === o.code ? "selected" : ""}>${escHtml(o.label)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div>
+        <label class="field-label" for="finderJudgSel">2. How do you weigh a call?</label>
+        <select id="finderJudgSel" class="select-box" style="font-size:0.85rem;">
+          ${JUDGING_FINDER_OPTIONS.map(o => `<option value="${o.code}" ${state.finderJudging === o.code ? "selected" : ""}>${escHtml(o.label)}</option>`).join("")}
+        </select>
+      </div>
+
+      <div class="fn-pair-card">
+        ${candidates.slice(0, 2).map(cand => `
+          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);" class="stack-xs">
+            <div class="flex-between">
+              <strong style="font-size:0.86rem;color:var(--accent);">${escHtml(cand.code)} \u00B7 ${escHtml(cand.title)}</strong>
+              <span class="meta-line" style="font-size:0.74rem;">${escHtml(cand.stack.join(" \u00B7 "))}</span>
+            </div>
+            <p style="margin:0;font-size:0.79rem;line-height:1.45;color:var(--ink-muted);">${escHtml(cand.everydayCheck)}</p>
+            <div>
+              <button type="button" data-modal-action="pick-finder-type" data-code="${escAttr(cand.code)}" class="btn-primary" style="min-height:30px;padding:4px 12px;font-size:0.78rem;">
+                Use ${escHtml(cand.code)}
+              </button>
+            </div>
+          </div>
+        `).join("")}
+      </div>
+    </div>
+  `;
 }
 
 function renderSetupModal() {
   const wrap = document.getElementById("setupModalWrap");
-  document.body.style.overflow = state.modalOpen ? "hidden" : "";
+  updateBodyScrollLock();
   if (!state.modalOpen) {
     wrap.classList.add("hidden");
     wrap.innerHTML = "";
@@ -1611,205 +2956,240 @@ function renderSetupModal() {
   wrap.classList.remove("hidden");
 
   const d = getActiveDraft();
-  const offsetOptions = [];
-  for (let mins = -720; mins <= 840; mins += 30) {
-    offsetOptions.push({ mins, label: formatUtcOffset(mins) });
-  }
-
+  const selectedTzOpt = findManualTimezoneOption(d.manualTzCode, d.manualOffsetMinutes);
   const wingChoices = d.ennCore && ENNEAGRAM_CORES[d.ennCore]
     ? ENNEAGRAM_CORES[d.ennCore].wings
     : [];
 
   const nameFieldTitle = state.modalMode === "couple"
-    ? (state.modalSlot === "b" ? "1. Person 2 Name" : "1. Person 1 Name")
-    : "1. Your Name (or Nickname)";
-  const namePlaceholder = state.modalMode === "couple"
-    ? (state.modalSlot === "b" ? "Enter second person's name..." : "Enter first person's name...")
-    : "Enter your name (kept local on your device)...";
+    ? (state.modalSlot === "b" ? "Person 2 Name" : "Person 1 Name")
+    : "Your Name (kept local)";
 
   const slotTabsHtml = state.modalMode === "couple"
-    ? `<div class="segmented-pill" style="margin-top:10px;">
-        <button id="modalSlotBtnA" type="button" data-modal-action="slot" data-slot="a" class="seg-btn ${state.modalSlot === "a" ? "active" : ""}">
+    ? `<div class="seg-clean" style="margin-top:8px;">
+        <button id="modalSlotBtnA" type="button" data-modal-action="slot" data-slot="a" class="seg-clean-btn ${state.modalSlot === "a" ? "active" : ""}">
           1. ${escHtml(state.draftA.label.trim() || "Person 1")}
         </button>
-        <button id="modalSlotBtnB" type="button" data-modal-action="slot" data-slot="b" class="seg-btn ${state.modalSlot === "b" ? "active" : ""}">
+        <button id="modalSlotBtnB" type="button" data-modal-action="slot" data-slot="b" class="seg-clean-btn ${state.modalSlot === "b" ? "active" : ""}">
           2. ${escHtml(state.draftB.label.trim() || "Person 2")}
         </button>
       </div>`
     : "";
 
-  const mbtiHelperHtml = state.showMbtiHelper
-    ? `<div class="almanac-soft pad-card stack-sm" style="margin-top:8px;font-size:0.78rem;">
-        <div style="font-weight:700;">Quick 4-Letter Builder</div>
-        <div class="form-grid-2" style="gap:8px;">
-          <select id="mbtiE" class="select-box"><option value="I">I \u00B7 Recharge solo</option><option value="E">E \u00B7 Recharge in motion</option></select>
-          <select id="mbtiN" class="select-box"><option value="N">N \u00B7 Patterns &amp; concepts</option><option value="S">S \u00B7 Concrete facts &amp; craft</option></select>
-          <select id="mbtiT" class="select-box"><option value="T">T \u00B7 Logic &amp; mechanics</option><option value="F">F \u00B7 Values &amp; human impact</option></select>
-          <select id="mbtiJ" class="select-box"><option value="J">J \u00B7 Decided structure</option><option value="P">P \u00B7 Open exploration</option></select>
-        </div>
-        <button type="button" data-modal-action="apply-mbti-helper" class="almanac-pill-active mini-pill">Use These 4 Letters</button>
-      </div>`
-    : "";
-
   wrap.innerHTML = `
     <div class="modal-backdrop" data-modal-action="backdrop">
-      <div class="modal-panel stack-lg" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
-        <div class="divider-bottom flex-between">
-          <div>
-            <h2 id="modalHeading" class="editorial-serif" style="margin:0;font-size:1.5rem;">Build Your Meridian Almanac</h2>
-            <p class="subtitle-muted">Enter your birth details and personality type, or preview the historical sample charts.</p>
-          </div>
-          <button type="button" data-modal-action="close" class="almanac-pill ctrl-btn">Close \u2715</button>
-        </div>
-
-        <div class="flex-between">
-          <div>
-            <div class="field-label" style="margin-bottom:6px;">Almanac Mode</div>
-            <div class="segmented-pill">
-              <button type="button" data-modal-action="mode" data-mode="solo" class="seg-btn ${state.modalMode === "solo" ? "active" : ""}">Solo (1 Person)</button>
-              <button type="button" data-modal-action="mode" data-mode="couple" class="seg-btn ${state.modalMode === "couple" ? "active" : ""}">Couple (2 People)</button>
+      <div class="modal-panel" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
+        <div class="modal-sheet-header">
+          <div class="sheet-grabber" aria-hidden="true"></div>
+          <div class="flex-between">
+            <div>
+              <h2 id="modalHeading" class="editorial-serif" style="margin:0;font-size:1.38rem;">Profile Settings</h2>
+              <p class="subtitle-muted" style="font-size:0.81rem;margin-top:2px;">Adjust your profile details or layers anytime. Everything stays local.</p>
             </div>
-            ${slotTabsHtml}
-          </div>
-          <div class="flex-wrap-gap">
-            <button type="button" data-modal-action="load-sample" class="almanac-pill ctrl-btn">
-              Preview Sample ${state.modalMode === "couple" ? "Couple" : "Chart"}
-            </button>
+            <div class="flex-wrap-gap">
+              <button type="button" data-modal-action="close" class="btn-icon-circle" aria-label="Close">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+              </button>
+            </div>
           </div>
         </div>
 
-        <!-- Starter Controls (Top-Level Name + Birth Date/Time/City + Optional Typology) -->
-        <div class="form-grid-2">
-          <div style="grid-column: 1 / -1;">
-            <label class="field-label" for="inpLabel">${escHtml(nameFieldTitle)}</label>
-            <input id="inpLabel" type="text" maxlength="32" autocomplete="given-name"
-              placeholder="${escAttr(namePlaceholder)}" value="${escAttr(d.label)}" class="input-box" />
+        <div class="modal-scroll-body stack-md">
+          <div class="onboarding-pill" style="padding:9px 14px;">
+            <span style="font-size:0.8rem;">Want scenario quizzes or a fresh guided walkthrough?</span>
+            <button type="button" data-modal-action="launch-wizard-from-modal" class="btn-text-link" style="font-size:0.8rem;">Open Guided Setup &rarr;</button>
           </div>
 
-          <div>
-            <label class="field-label" for="inpDate">2. Birth Date</label>
-            <input id="inpDate" type="date" min="1920-01-01" max="2035-12-31" value="${escAttr(d.dateStr)}" class="input-box" />
+          <div class="flex-between">
+            <div>
+              <div class="seg-clean">
+                <button type="button" data-modal-action="mode" data-mode="solo" class="seg-clean-btn ${state.modalMode === "solo" ? "active" : ""}">Solo (1 Person)</button>
+                <button type="button" data-modal-action="mode" data-mode="couple" class="seg-clean-btn ${state.modalMode === "couple" ? "active" : ""}">Two People</button>
+              </div>
+              ${slotTabsHtml}
+            </div>
+            ${state.modalMode === "couple"
+              ? `<div class="seg-clean seg-couple" role="group" aria-label="Relationship Lens">
+                  ${Object.values(RELATIONSHIP_CONTEXTS).map(rc => `
+                    <button type="button" data-modal-action="set-modal-rel-ctx" data-ctx="${rc.id}"
+                      class="seg-clean-btn ${state.relationshipContext === rc.id ? "active" : ""}">
+                      ${escHtml(rc.label)}
+                    </button>
+                  `).join("")}
+                </div>`
+              : ""}
           </div>
 
-          <div>
-            <div class="flex-between" style="margin-bottom:5px;">
-              <label class="field-label" for="inpTime" style="margin:0;">3. Birth Time</label>
-              <label style="font-size:0.75rem;color:var(--accent);cursor:pointer;display:flex;align-items:center;gap:5px;">
-                <input id="inpTimeUnknown" type="checkbox" ${d.timeUnknown ? "checked" : ""} />
-                <span>Exact time unknown</span>
+          <!-- Section 1: Birth Details -->
+          <div class="stack-sm">
+            <div class="flex-between">
+              <div class="kicker-upper">1. Birth Details</div>
+              <label style="font-size:0.75rem;color:var(--ink-muted);cursor:pointer;display:flex;align-items:center;gap:5px;">
+                <input id="inpBirthSkipped" type="checkbox" ${d.birthSkipped ? "checked" : ""} />
+                <span>Skip birth chart (Personality Only)</span>
               </label>
             </div>
-            <input id="inpTime" type="time" value="${escAttr(d.timeStr)}" ${d.timeUnknown ? "disabled" : ""} class="input-box" style="${d.timeUnknown ? "opacity:0.45;" : ""}" />
-            <div id="timeHintText" class="field-hint"></div>
+            <div class="form-grid-2">
+              <div style="grid-column: 1 / -1;">
+                <label class="field-label" for="inpLabel">${escHtml(nameFieldTitle)}</label>
+                <input id="inpLabel" type="text" maxlength="32" autocomplete="given-name"
+                  placeholder="First name or nickname..." value="${escAttr(d.label)}" class="input-box" />
+              </div>
+
+              <div class="${d.birthSkipped ? "hidden" : ""}">
+                <label class="field-label" for="inpDate">Birth Date</label>
+                <input id="inpDate" type="date" min="1920-01-01" max="2035-12-31" value="${escAttr(d.dateStr)}" class="input-box" />
+              </div>
+
+              <div class="${d.birthSkipped ? "hidden" : ""}">
+                <div class="flex-between" style="margin-bottom:5px;">
+                  <label class="field-label" for="inpTime" style="margin:0;">Birth Time</label>
+                  <label style="font-size:0.75rem;color:var(--accent);cursor:pointer;display:flex;align-items:center;gap:5px;">
+                    <input id="inpTimeUnknown" type="checkbox" ${d.timeUnknown ? "checked" : ""} />
+                    <span>Unknown time</span>
+                  </label>
+                </div>
+                <input id="inpTime" type="time" value="${escAttr(d.timeStr)}" ${d.timeUnknown ? "disabled" : ""} class="input-box" style="${d.timeUnknown ? "opacity:0.45;" : ""}" />
+                <div id="timeHintText" class="field-hint"></div>
+              </div>
+
+              <div id="cityFieldBlock" class="${d.timeUnknown || d.birthSkipped ? "hidden" : ""}" style="grid-column: 1 / -1;">
+                <label class="field-label" for="inpCity">Birth City</label>
+                <div class="city-dropdown">
+                  <input id="inpCity" type="text" autocomplete="off" placeholder="City or town &amp; state/country (e.g. Chicago, IL)..."
+                    value="${escAttr(d.cityLabel)}" class="input-box" />
+                  <div id="cityResultsBox" class="city-results hidden"></div>
+                </div>
+                <div id="cityStatusLine" class="city-status-pending"></div>
+                <div id="tzConfirmLine" class="tz-confirm-line hidden"></div>
+                <div id="tzAdjustRow" style="margin-top:6px;">
+                  <button id="tzManualToggleBtn" type="button" data-modal-action="toggle-manual-tz" class="tz-adjust-link">
+                    Adjust timezone or Daylight Saving manually
+                  </button>
+                </div>
+                <div id="tzManualDrawer" class="tz-manual-drawer hidden">
+                  <div class="flex-between" style="margin-bottom:6px;">
+                    <label class="field-label" for="inpManualUtc" style="margin:0;">Birth Timezone &amp; Daylight Saving</label>
+                    <button id="tzResetAutoBtn" type="button" data-modal-action="reset-auto-tz" class="tz-adjust-link hidden">
+                      Use city &amp; date automatically
+                    </button>
+                  </div>
+                  <select id="inpManualUtc" class="select-box" style="font-size:0.86rem;">
+                    <option id="utcAutoOpt" value="" ${d.manualOffsetMinutes === null ? "selected" : ""}>Use city &amp; date automatically</option>
+                    ${MANUAL_TIMEZONE_GROUPS.map(grp => `
+                      <optgroup label="${escAttr(grp.group)}">
+                        ${grp.options.map(o => `<option value="${escAttr(o.code)}" ${d.manualOffsetMinutes !== null && selectedTzOpt?.code === o.code ? "selected" : ""}>${escHtml(o.label)}</option>`).join("")}
+                      </optgroup>
+                    `).join("")}
+                  </select>
+                </div>
+                <div id="utcWarningNote" class="tz-historical-note hidden"></div>
+              </div>
+            </div>
           </div>
 
-          <div id="cityFieldBlock" class="${d.timeUnknown ? "hidden" : ""}" style="grid-column: 1 / -1;">
-            <label class="field-label" for="inpCity">4. Birth City (for Rising Sign, Houses &amp; Timezone)</label>
-            <div class="city-dropdown">
-              <input id="inpCity" type="text" autocomplete="off" placeholder="Type city &amp; state/country (e.g. Chicago, IL or London, GB)..."
-                value="${escAttr(d.cityLabel)}" class="input-box" />
-              <div id="cityResultsBox" class="city-results hidden"></div>
+          <!-- Section 2: Optional Personality Type -->
+          <div class="divider-top stack-sm">
+            <div class="kicker-upper">2. Personality Type (Optional)</div>
+            <div class="form-grid-2">
+              <div>
+                <div class="flex-between" style="margin-bottom:5px;">
+                  <label class="field-label" for="inpMbti" style="margin:0;">Myers-Briggs</label>
+                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="mbti" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                    Find mine (8 Qs)
+                  </button>
+                </div>
+                <select id="inpMbti" class="select-box">
+                  <option value="">Skip Myers-Briggs</option>
+                  ${Object.values(MBTI_TYPES).map(m => `<option value="${m.code}" ${d.mbti === m.code ? "selected" : ""}>${m.code} \u00B7 ${escHtml(m.title)}</option>`).join("")}
+                </select>
+              </div>
+
+              <div>
+                <div class="flex-between" style="margin-bottom:5px;">
+                  <label class="field-label" for="inpEnnCore" style="margin:0;">Enneagram Type</label>
+                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="enneagram" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                    Find mine (9+2 Qs)
+                  </button>
+                </div>
+                <select id="inpEnnCore" class="select-box">
+                  <option value="">Skip Enneagram</option>
+                  ${Object.values(ENNEAGRAM_CORES).map(e => `<option value="${e.num}" ${Number(d.ennCore) === e.num ? "selected" : ""}>${escHtml(e.name)}</option>`).join("")}
+                </select>
+              </div>
             </div>
-            <div id="cityStatusLine" class="city-status-pending"></div>
-            <div class="utc-pill-row">
-              <span id="utcResolvedBadge" class="utc-badge"></span>
-              <select id="inpManualUtc" class="select-box" style="width:auto;min-height:30px;padding:3px 8px;font-size:0.75rem;">
-                <option id="utcAutoOpt" value="" ${d.manualOffsetMinutes === null ? "selected" : ""}>Auto DST (${escHtml(d.ianaTz || "UTC")})</option>
-                ${offsetOptions.map(o => `<option value="${o.mins}" ${d.manualOffsetMinutes === o.mins ? "selected" : ""}>Override: ${o.label}</option>`).join("")}
-              </select>
-              <span id="utcWarningNote" class="hidden" style="font-size:0.72rem;color:var(--fire);">Verify historical DST offset</span>
-            </div>
+            ${renderTwoStepFunctionFinderHtml()}
           </div>
 
-          <div>
-            <div class="flex-between" style="margin-bottom:5px;">
-              <label class="field-label" for="inpMbti" style="margin:0;">5a. Myers-Briggs (Optional)</label>
-              <button type="button" data-modal-action="toggle-mbti-helper"
-                style="background:none;border:none;color:var(--air);font-size:0.73rem;font-weight:600;cursor:pointer;">
-                ${state.showMbtiHelper ? "Hide helper" : "Not sure?"}
-              </button>
-            </div>
-            <select id="inpMbti" class="select-box">
-              <option value="">Skip Myers-Briggs</option>
-              ${Object.values(MBTI_TYPES).map(m => `<option value="${m.code}" ${d.mbti === m.code ? "selected" : ""}>${m.code} \u00B7 ${escHtml(m.title)}</option>`).join("")}
-            </select>
-            ${mbtiHelperHtml}
-          </div>
+          <!-- Section 3: More Options -->
+          <details class="accordion-card" style="padding:12px 16px;border-radius:16px;box-shadow:none;background:var(--surface-soft);">
+            <summary style="font-size:0.84rem;">More Options (Chart System, Wing, Priorities &amp; Backup)</summary>
+            <div class="form-grid-2" style="margin-top:12px;">
+              <div>
+                <label class="field-label" for="inpHouseSys">Chart System</label>
+                <select id="inpHouseSys" class="select-box">
+                  <option value="placidus" ${d.houseSystem === "placidus" || !d.houseSystem ? "selected" : ""}>Placidus</option>
+                  <option value="whole-sign" ${d.houseSystem === "whole-sign" ? "selected" : ""}>Whole-Sign</option>
+                  <option value="magi" ${d.houseSystem === "magi" ? "selected" : ""}>Magi Geometry (3D &amp; Helio)</option>
+                </select>
+              </div>
 
-          <div>
-            <label class="field-label" for="inpEnnCore">5b. Enneagram Type (Optional)</label>
-            <select id="inpEnnCore" class="select-box">
-              <option value="">Skip Enneagram</option>
-              ${Object.values(ENNEAGRAM_CORES).map(e => `<option value="${e.num}" ${Number(d.ennCore) === e.num ? "selected" : ""}>${escHtml(e.name)}</option>`).join("")}
-            </select>
-          </div>
+              <div>
+                <label class="field-label" for="inpWing">Enneagram Wing</label>
+                <select id="inpWing" data-for-core="${escAttr(d.ennCore || "")}" class="select-box" ${wingChoices.length ? "" : "disabled"}>
+                  <option value="">Balanced / Unspecified</option>
+                  ${wingChoices.map(w => `<option value="${w}" ${d.ennWing === w ? "selected" : ""}>${w} \u00B7 ${escHtml(WING_HINTS[w])}</option>`).join("")}
+                </select>
+              </div>
+
+              <div>
+                <div class="flex-between" style="margin-bottom:5px;">
+                  <label class="field-label" for="inpInstinct" style="margin:0;">Everyday Priorities</label>
+                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="instinct" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                    Find mine (6 Qs)
+                  </button>
+                </div>
+                <select id="inpInstinct" class="select-box">
+                  <option value="">Skip Everyday Priorities</option>
+                  ${Object.values(INSTINCT_STACKS).map(i => `<option value="${i.code}" ${d.instinct === i.code ? "selected" : ""}>${escHtml(i.label)}</option>`).join("")}
+                </select>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="field-label" for="inpLat">Latitude</label>
+                  <input id="inpLat" type="number" step="0.0001" min="-89" max="89" placeholder="41.8781"
+                    value="${d.lat !== null && d.lat !== undefined ? escAttr(d.lat) : ""}" class="input-box" />
+                </div>
+                <div>
+                  <label class="field-label" for="inpLon">Longitude</label>
+                  <input id="inpLon" type="number" step="0.0001" min="-180" max="180" placeholder="-87.6298"
+                    value="${d.lon !== null && d.lon !== undefined ? escAttr(d.lon) : ""}" class="input-box" />
+                </div>
+              </div>
+            </div>
+            <div class="divider-top flex-wrap-gap" style="margin-top:12px;">
+              <input id="modalRestoreFileInput" type="file" accept=".json,application/json" class="hidden" />
+              <button type="button" data-modal-action="trigger-restore-modal" class="btn-quiet-sm">Restore Backup (.json)</button>
+              <button type="button" data-modal-action="download-backup-modal" class="btn-quiet-sm">Download Backup (.json)</button>
+            </div>
+          </details>
+
+          <div id="liveModalPreview" class="preview-banner"></div>
+          <div id="modalErrorBanner" class="error-banner hidden" role="alert"></div>
         </div>
 
-        <!-- Collapsed Advanced Options -->
-        <details class="almanac-soft pad-card">
-          <summary style="cursor:pointer;font-size:0.83rem;font-weight:700;color:var(--accent);">
-            Advanced Options (Wing, Instinctual Stack, House System &amp; Custom Coordinates)
-          </summary>
-          <div class="form-grid-2" style="margin-top:14px;">
-            <div>
-              <label class="field-label" for="inpWing">Enneagram Wing</label>
-              <select id="inpWing" data-for-core="${escAttr(d.ennCore || "")}" class="select-box" ${wingChoices.length ? "" : "disabled"}>
-                <option value="">Balanced / Unspecified Wing</option>
-                ${wingChoices.map(w => `<option value="${w}" ${d.ennWing === w ? "selected" : ""}>${w} \u00B7 ${escHtml(WING_HINTS[w])}</option>`).join("")}
-              </select>
-            </div>
-
-            <div>
-              <label class="field-label" for="inpInstinct">Instinctual Stack</label>
-              <select id="inpInstinct" class="select-box">
-                <option value="">Skip Instinctual Stack</option>
-                ${Object.values(INSTINCT_STACKS).map(i => `<option value="${i.code}" ${d.instinct === i.code ? "selected" : ""}>${escHtml(i.label)}</option>`).join("")}
-              </select>
-            </div>
-
-            <div>
-              <label class="field-label" for="inpHouseSys">House System</label>
-              <select id="inpHouseSys" class="select-box">
-                <option value="placidus" ${d.houseSystem !== "whole-sign" ? "selected" : ""}>Placidus (Standard Western Cusps)</option>
-                <option value="whole-sign" ${d.houseSystem === "whole-sign" ? "selected" : ""}>Whole-Sign (Clean 30\u00B0 Houses)</option>
-              </select>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <div>
-                <label class="field-label" for="inpLat">Latitude (\u00B0N)</label>
-                <input id="inpLat" type="number" step="0.0001" min="-89" max="89" placeholder="41.8781"
-                  value="${d.lat !== null && d.lat !== undefined ? escAttr(d.lat) : ""}" class="input-box" />
-              </div>
-              <div>
-                <label class="field-label" for="inpLon">Longitude (\u00B0E)</label>
-                <input id="inpLon" type="number" step="0.0001" min="-180" max="180" placeholder="-87.6298"
-                  value="${d.lon !== null && d.lon !== undefined ? escAttr(d.lon) : ""}" class="input-box" />
-              </div>
-            </div>
-          </div>
-        </details>
-
-        <!-- Live Sun / Moon / Rising Preview + Validation Alert -->
-        <div id="liveModalPreview" class="preview-banner"></div>
-        <div id="modalErrorBanner" class="error-banner hidden" role="alert"></div>
-
-        <div class="divider-top stack-md">
-          <div style="font-size:0.75rem;line-height:1.45;color:var(--ink-muted);">
-            <strong style="color:var(--ink);">Privacy &amp; sharing:</strong> Names stay in your browser unless you click <em>Share Link</em> (which packs your form inputs into the copied URL). Anonymized chart degrees and optional personality types are sent to the Meridian synthesis service (cached up to 90 days) to write readings; birth timing and location are mathematically inferable from chart degrees.
-          </div>
-          <div class="flex-between">
-            <button type="button" data-modal-action="clear-storage" class="almanac-pill ctrl-btn" style="color:var(--fire);">
-              Reset / Clear Saved Data
+        <div class="modal-sticky-footer">
+          <button type="button" data-modal-action="clear-storage" class="btn-quiet-sm" style="color:var(--fire);">
+            Clear Saved
+          </button>
+          <div class="flex-wrap-gap">
+            ${state.modalMode === "couple" && state.modalSlot === "a"
+              ? `<button type="button" data-modal-action="slot" data-slot="b" class="btn-quiet">Next: Person 2 &rarr;</button>`
+              : ""}
+            <button type="button" data-modal-action="save-generate" class="btn-primary">
+              Generate ${state.modalMode === "couple" ? "Couple Almanac" : "My Almanac"}
             </button>
-            <div class="flex-wrap-gap">
-              ${state.modalMode === "couple" && state.modalSlot === "a"
-                ? `<button type="button" data-modal-action="slot" data-slot="b" class="almanac-pill ctrl-btn">Next: Person 2 &rarr;</button>`
-                : ""}
-              <button type="button" data-modal-action="save-generate" class="almanac-pill-active ctrl-btn" style="padding:8px 20px;font-size:0.88rem;">
-                Generate ${state.modalMode === "couple" ? "Couple Almanac" : "My Almanac"}
-              </button>
-            </div>
           </div>
         </div>
       </div>
@@ -1818,12 +3198,14 @@ function renderSetupModal() {
 
   wireModalInputs();
   refreshModalDynamicState();
+  requestAnimationFrame(() => syncAllSlidingThumbs());
 }
 
 function syncDraftFromDom() {
   const d = getActiveDraft();
   if (!d) return;
   const lblEl = document.getElementById("inpLabel");
+  const skipEl = document.getElementById("inpBirthSkipped");
   const dateEl = document.getElementById("inpDate");
   const timeEl = document.getElementById("inpTime");
   const unkEl = document.getElementById("inpTimeUnknown");
@@ -1837,6 +3219,14 @@ function syncDraftFromDom() {
   const utcEl = document.getElementById("inpManualUtc");
 
   if (lblEl) d.label = lblEl.value;
+  if (skipEl) {
+    const prevSkip = d.birthSkipped;
+    d.birthSkipped = skipEl.checked;
+    if (prevSkip !== d.birthSkipped) {
+      renderSetupModal();
+      return;
+    }
+  }
   if (dateEl) d.dateStr = dateEl.value;
   if (timeEl) d.timeStr = timeEl.value;
   if (unkEl) d.timeUnknown = unkEl.checked;
@@ -1866,7 +3256,15 @@ function syncDraftFromDom() {
     }
   }
   if (utcEl) {
-    d.manualOffsetMinutes = utcEl.value === "" ? null : Number(utcEl.value);
+    const rawTzVal = utcEl.value;
+    if (!rawTzVal) {
+      d.manualOffsetMinutes = null;
+      d.manualTzCode = "";
+    } else {
+      const parts = rawTzVal.split("|");
+      d.manualTzCode = rawTzVal;
+      d.manualOffsetMinutes = Number(parts[1]);
+    }
   }
   d.isSample = false;
 }
@@ -1930,9 +3328,8 @@ function selectCityMatch(picked) {
 }
 
 function wireModalInputs() {
-  // All standard inputs update draft + dynamic readouts IN-PLACE without destroying DOM focus!
   const allIds = [
-    "inpLabel", "inpDate", "inpTime", "inpTimeUnknown",
+    "inpLabel", "inpBirthSkipped", "inpDate", "inpTime", "inpTimeUnknown",
     "inpManualUtc", "inpMbti", "inpEnnCore", "inpWing", "inpInstinct", "inpHouseSys"
   ];
   for (const id of allIds) {
@@ -1945,6 +3342,51 @@ function wireModalInputs() {
     };
     el.addEventListener("input", handler);
     el.addEventListener("change", handler);
+  }
+
+  const restoreInp = document.getElementById("modalRestoreFileInput");
+  if (restoreInp) {
+    restoreInp.addEventListener("change", () => {
+      const file = restoreInp.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = parsePassportBackup(String(reader.result || ""));
+        if (!res.ok) {
+          showToast(res.error || "Invalid backup file.");
+          return;
+        }
+        state.modalOpen = false;
+        renderSetupModal();
+        state.viewMode = "almanac";
+        state.isSamplePreview = false;
+        state.isSharedPreview = false;
+        state.mode = res.passport.mode;
+        state.relationshipContext = res.passport.relationshipContext;
+        state.theme = res.passport.theme;
+        state.inputA = res.passport.inputA;
+        state.inputB = res.passport.inputB;
+        state.provenanceA = res.passport.provenanceA;
+        state.provenanceB = res.passport.provenanceB;
+        state.tab = state.mode === "couple" ? "synastry" : state.inputA?.birthSkipped ? "wiring" : "wheel";
+        recomputeAllAndSynthesize({ save: true });
+        showToast("Restored Profile Passport from backup.");
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  for (const id of ["finderPercSel", "finderJudgSel"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener("change", () => {
+      syncDraftFromDom();
+      const pSel = document.getElementById("finderPercSel");
+      const jSel = document.getElementById("finderJudgSel");
+      if (pSel) state.finderPerceiving = pSel.value;
+      if (jSel) state.finderJudging = jSel.value;
+      renderSetupModal();
+    });
   }
 
   for (const id of ["inpLat", "inpLon"]) {
@@ -1973,13 +3415,17 @@ function wireModalInputs() {
       setTimeout(() => { pointerInCityMenu = false; }, 350);
     });
 
-    cityInp.addEventListener("input", () => {
+    cityInp.addEventListener("input", async () => {
       const d = getActiveDraft();
       d.cityLabel = cityInp.value;
       d.cityResolved = false;
       d.hasManualCoords = false;
       state.modalError = "";
       state.cityHighlightIdx = 0;
+      if (!appData.citiesLoaded) {
+        refreshModalDynamicState();
+        await ensureCitiesLoaded();
+      }
       const matches = searchCities(cityInp.value, appData.cities, 8);
       renderCityDropdown(resultsBox, matches);
       refreshModalDynamicState();
@@ -2018,27 +3464,94 @@ function wireModalInputs() {
   }
 }
 
-function renderAll() {
+// ============================================================================
+// Master Render & Event Wiring
+// ============================================================================
+
+function wireTransitDateScrubber() {
+  const inp = document.getElementById("transitDateInput");
+  if (!inp) return;
+  inp.addEventListener("change", () => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(inp.value)) {
+      state.transitDateStr = inp.value;
+      state.transitUseNow = false;
+      recomputeTransitsSync();
+      updateTransitsInPlace();
+    }
+  });
+}
+
+function renderAll({ animateStage = false } = {}) {
+  if (state.viewMode !== "onboarding" && !state.profileA) {
+    startOnboardingFlow({ step: "welcome", slot: "a", forceMode: "solo", returnView: "onboarding" });
+  }
   renderHeader();
+  if (state.viewMode === "onboarding") {
+    renderOnboardingScreen();
+    return;
+  }
+  const onboardingEl = document.getElementById("onboardingView");
+  if (onboardingEl && !onboardingEl.classList.contains("hidden")) {
+    renderOnboardingScreen();
+  }
+
   const profile = getActiveProfile();
   const main = document.getElementById("mainView");
   if (state.tab === "wheel") {
     main.innerHTML = renderWheelTab(profile);
-  } else if (state.tab === "houses") {
-    main.innerHTML = renderHousesTab(profile);
+  } else if (state.tab === "transits") {
+    main.innerHTML = renderTransitsTab();
+    wireTransitDateScrubber();
   } else if (state.tab === "wiring") {
     main.innerHTML = renderWiringTab(profile);
+  } else if (state.tab === "houses") {
+    main.innerHTML = renderHousesOrMagiTab(profile);
   } else {
     main.innerHTML = renderSynastryTab();
   }
+
+  if (animateStage && !prefersReducedMotion()) {
+    main.classList.remove("stage-enter");
+    void main.offsetWidth;
+    main.classList.add("stage-enter");
+  }
   attachWheelTooltips();
+  requestAnimationFrame(() => syncAllSlidingThumbs());
+}
+
+function closeSetupModalAnimated() {
+  const wrap = document.getElementById("setupModalWrap");
+  const backdrop = wrap?.querySelector(".modal-backdrop");
+  if (!backdrop || prefersReducedMotion()) {
+    state.modalOpen = false;
+    renderSetupModal();
+    return;
+  }
+  backdrop.classList.add("closing");
+  setTimeout(() => {
+    state.modalOpen = false;
+    renderSetupModal();
+  }, 140);
 }
 
 function setupGlobalEvents() {
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => syncAllSlidingThumbs(), 80);
+  });
+
   document.addEventListener("keydown", ev => {
-    if (ev.key === "Escape" && state.modalOpen) {
-      state.modalOpen = false;
-      renderSetupModal();
+    if (ev.key !== "Escape") return;
+    if (state.modalOpen) {
+      closeSetupModalAnimated();
+    } else if (_drawerOpen) {
+      closeDetailDrawer();
+    } else if (_profilePopoverOpen) {
+      closeProfilePopover();
+    } else if (state.showWheelOptions) {
+      state.showWheelOptions = false;
+      updateWheelSelectionInPlace();
     }
   });
 
@@ -2048,8 +3561,70 @@ function setupGlobalEvents() {
       const act = modalBtn.getAttribute("data-modal-action");
       if (act === "backdrop" && ev.target !== modalBtn) return;
       if (act === "close" || act === "backdrop") {
+        closeSetupModalAnimated();
+        return;
+      }
+      if (act === "launch-wizard-from-modal") {
+        syncDraftFromDom();
         state.modalOpen = false;
         renderSetupModal();
+        startOnboardingFlow({
+          step: state.modalSlot === "b" ? "rel_context" : "name",
+          slot: state.modalSlot,
+          subMode: "choose",
+          fromExisting: Boolean(state.inputA),
+          forceMode: state.modalMode,
+          returnView: "almanac"
+        });
+        renderAll();
+        return;
+      }
+      if (act === "launch-modal-quiz") {
+        syncDraftFromDom();
+        const k = modalBtn.getAttribute("data-kind") || "mbti";
+        state.modalOpen = false;
+        renderSetupModal();
+        startOnboardingFlow({
+          step: k,
+          slot: state.modalSlot,
+          subMode: "quiz",
+          fromExisting: Boolean(state.inputA),
+          forceMode: state.modalMode,
+          returnView: "almanac"
+        });
+        renderAll();
+        return;
+      }
+      if (act === "trigger-restore-modal") {
+        document.getElementById("modalRestoreFileInput")?.click();
+        return;
+      }
+      if (act === "set-modal-rel-ctx") {
+        state.relationshipContext = normalizeRelationshipContext(modalBtn.getAttribute("data-ctx"));
+        renderSetupModal();
+        return;
+      }
+      if (act === "download-backup-modal") {
+        syncDraftFromDom();
+        const json = serializePassportBackup({
+          mode: state.modalMode,
+          relationshipContext: state.relationshipContext,
+          theme: state.theme,
+          inputA: state.draftA,
+          inputB: state.modalMode === "couple" ? state.draftB : null,
+          provenanceA: state.provenanceA,
+          provenanceB: state.provenanceB
+        });
+        const blob = new Blob([json], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "meridian_passport_backup.json";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("Downloaded Passport JSON backup.");
         return;
       }
       if (act === "mode") {
@@ -2069,17 +3644,32 @@ function setupGlobalEvents() {
         renderSetupModal();
         return;
       }
+      if (act === "toggle-manual-tz") {
+        state.showManualTzOverride = !state.showManualTzOverride;
+        refreshModalDynamicState();
+        return;
+      }
+      if (act === "reset-auto-tz") {
+        const d = getActiveDraft();
+        if (d) {
+          d.manualOffsetMinutes = null;
+          d.manualTzCode = "";
+        }
+        state.showManualTzOverride = false;
+        const utcSel = document.getElementById("inpManualUtc");
+        if (utcSel) utcSel.value = "";
+        refreshModalDynamicState();
+        return;
+      }
       if (act === "toggle-mbti-helper") {
         syncDraftFromDom();
         state.showMbtiHelper = !state.showMbtiHelper;
         renderSetupModal();
         return;
       }
-      if (act === "apply-mbti-helper") {
+      if (act === "pick-finder-type") {
         syncDraftFromDom();
-        const code = ["mbtiE", "mbtiN", "mbtiT", "mbtiJ"]
-          .map(id => document.getElementById(id)?.value || "")
-          .join("");
+        const code = modalBtn.getAttribute("data-code") || "";
         if (MBTI_TYPES[code]) {
           getActiveDraft().mbti = code;
           state.showMbtiHelper = false;
@@ -2087,34 +3677,35 @@ function setupGlobalEvents() {
         }
         return;
       }
-      if (act === "load-sample") {
-        state.mode = state.modalMode;
-        state.isSamplePreview = true;
-        state.isSharedPreview = false;
-        state.inputA = cloneObj(appData.samples.sagan);
-        state.inputB = state.mode === "couple" ? cloneObj(appData.samples.leguin) : null;
-        state.activeSlot = "a";
-        state.selectedId = "sun";
-        state.modalOpen = false;
-        renderSetupModal();
-        recomputeAllAndSynthesize({ save: false });
-        showToast(state.mode === "couple" ? "Loaded sample couple (Sagan & Le Guin)." : "Loaded sample chart (Carl Sagan).");
-        return;
-      }
       if (act === "clear-storage") {
         try {
+          localStorage.removeItem(PASSPORT_STORAGE_KEY);
           localStorage.removeItem(STORAGE_KEY);
           localStorage.removeItem(LEGACY_STORAGE_KEY);
         } catch (_e) { /* noop */ }
-        if (window.location.hash) {
+        if (window.location.hash && window.location.protocol !== "file:") {
           history.replaceState(null, "", window.location.pathname + window.location.search);
+        } else if (window.location.hash) {
+          window.location.hash = "";
         }
+        state.isSamplePreview = false;
         state.isSharedPreview = false;
+        state.inputA = null;
+        state.inputB = null;
+        state.profileA = null;
+        state.profileB = null;
+        state.synastry = null;
+        state.magiCouple = null;
+        state.mode = "solo";
+        state.activeSlot = "a";
         state.draftA = cleanBlankDraft();
         state.draftB = cleanBlankDraft();
         state.modalError = "";
+        state.modalOpen = false;
         renderSetupModal();
-        showToast("Cleared saved browser data. Ready for fresh input.");
+        startOnboardingFlow({ step: "welcome", slot: "a", forceMode: "solo", returnView: "onboarding" });
+        renderAll();
+        showToast("Cleared saved profile.");
         return;
       }
       if (act === "save-generate") {
@@ -2158,15 +3749,21 @@ function setupGlobalEvents() {
         if (state.mode === "couple") {
           state.inputB = cloneObj(state.draftB);
           state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
-        } else if (state.inputB?.isSample) {
+          if (!state.inputA.birthSkipped && !state.inputB.birthSkipped) {
+            state.inputB.houseSystem = state.inputA.houseSystem || "placidus";
+          }
+        } else {
           state.inputB = null;
         }
         state.activeSlot = "a";
-        state.selectedId = "sun";
+        state.selectedId = state.inputA.houseSystem === "magi" && state.magiFrame === "helio" ? "earth" : "sun";
+        if (state.inputA.birthSkipped && state.tab !== "synastry") state.tab = "wiring";
         state.modalOpen = false;
         state.modalError = "";
-        if (window.location.hash) {
+        if (window.location.hash && window.location.protocol !== "file:") {
           history.replaceState(null, "", window.location.pathname + window.location.search);
+        } else if (window.location.hash) {
+          window.location.hash = "";
         }
         renderSetupModal();
         recomputeAllAndSynthesize({ save: true });
@@ -2178,71 +3775,330 @@ function setupGlobalEvents() {
     if (!actionEl) return;
     const action = actionEl.getAttribute("data-action");
 
-    if (action === "open-modal") {
+    if (action === "toggle-profile-popover") {
+      if (_profilePopoverOpen) closeProfilePopover();
+      else openProfilePopover();
+    } else if (action === "close-profile-popover") {
+      closeProfilePopover();
+    } else if (action === "close-detail-drawer") {
+      closeDetailDrawer();
+    } else if (action === "toggle-grid-drawer") {
+      toggleGridDrawer(actionEl);
+    } else if (action === "open-whole-portrait-drawer") {
+      openWholePortraitDrawer(actionEl);
+    } else if (action === "open-habit-drawer") {
+      openHabitDetailDrawer(Number(actionEl.getAttribute("data-idx") || "0"), actionEl);
+    } else if (action === "open-house-drawer") {
+      openHouseDetailDrawer(actionEl.getAttribute("data-id") || "house-1", actionEl);
+    } else if (action === "open-transit-drawer") {
+      openTransitChapterDrawer(Number(actionEl.getAttribute("data-idx") || "0"), actionEl);
+    } else if (action === "jump-to-wiring-from-drawer") {
+      closeDetailDrawer();
+      state.tab = "wiring";
+      renderAll({ animateStage: true });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    } else if (action === "open-fn-from-drawer") {
+      openFnGuideDrawer(actionEl.getAttribute("data-fn") || "Ni", actionEl);
+    } else if (action === "inspect-item-from-drawer") {
+      const id = actionEl.getAttribute("data-id") || "sun";
+      closeDetailDrawer();
+      state.tab = "wheel";
+      state.selectedId = id;
+      if (id.startsWith("house-")) state.pickerGroup = "houses";
+      else if (id.startsWith("pattern-") || id.startsWith("magi-")) state.pickerGroup = "patterns";
+      else state.pickerGroup = "planets";
+      renderAll({ animateStage: true });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    } else if (action === "jump-transit-date-drawer") {
+      const iso = actionEl.getAttribute("data-date");
+      closeDetailDrawer();
+      if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+        state.transitDateStr = iso;
+        state.transitUseNow = false;
+        recomputeTransitsSync();
+        updateTransitsInPlace();
+      }
+    } else if (action === "open-modal") {
       openSetupModal();
+    } else if (action === "start-together-onboarding") {
+      closeProfilePopover({ silent: true });
+      startOnboardingFlow({
+        step: "rel_context",
+        slot: "b",
+        subMode: "choose",
+        fromExisting: Boolean(state.inputA),
+        forceMode: "couple",
+        returnView: "almanac"
+      });
+      renderAll();
+    } else if (action === "launch-onboarding") {
+      closeProfilePopover({ silent: true });
+      startOnboardingFlow({
+        step: "name",
+        slot: "a",
+        subMode: "choose",
+        fromExisting: Boolean(state.inputA),
+        forceMode: state.mode,
+        returnView: "almanac"
+      });
+      renderAll();
+    } else if (action === "launch-onboarding-step") {
+      closeProfilePopover({ silent: true });
+      const targetStep = actionEl.getAttribute("data-step") || "birth_date";
+      startOnboardingFlow({
+        step: targetStep,
+        slot: state.activeSlot,
+        subMode: "choose",
+        fromExisting: Boolean(state.inputA),
+        forceMode: state.mode,
+        returnView: "almanac"
+      });
+      renderAll();
+    } else if (action === "launch-onboarding-quiz") {
+      closeProfilePopover({ silent: true });
+      const targetStep = actionEl.getAttribute("data-step") || "mbti";
+      const sub = targetStep === "birth" || targetStep === "birth_date" ? "choose" : "quiz";
+      startOnboardingFlow({
+        step: targetStep,
+        slot: state.activeSlot,
+        subMode: sub,
+        fromExisting: Boolean(state.inputA),
+        forceMode: state.mode,
+        returnView: "almanac"
+      });
+      renderAll();
+    } else if (action === "set-rel-context") {
+      const nextCtx = normalizeRelationshipContext(actionEl.getAttribute("data-ctx"));
+      if (nextCtx === state.relationshipContext) return;
+      state.relationshipContext = nextCtx;
+      persistState();
+      recomputeChartsSync();
+      renderAll({ animateStage: false });
+    } else if (action === "pick-self-preset") {
+      const ka = actionEl.getAttribute("data-ka");
+      const kb = actionEl.getAttribute("data-kb");
+      if (ka && kb) {
+        state.selfCrossKeyA = ka;
+        state.selfCrossKeyB = kb;
+        const lab = document.getElementById("selfCrossLab");
+        const mount = document.getElementById("selfCrossResultMount");
+        if (lab && mount) {
+          lab.querySelectorAll("[data-action='pick-self-preset']").forEach(b => {
+            b.classList.toggle("active", b.getAttribute("data-ka") === ka && b.getAttribute("data-kb") === kb);
+          });
+          lab.querySelectorAll("[data-rail='self-a'] .trait-pill").forEach(b => {
+            b.classList.toggle("active", b.getAttribute("data-key") === ka);
+          });
+          lab.querySelectorAll("[data-rail='self-b'] .trait-pill").forEach(b => {
+            b.classList.toggle("active-b", b.getAttribute("data-key") === kb);
+          });
+          swapWithCrossfade(mount, renderSelfCrossResultHtml(getActiveProfile()));
+        } else {
+          renderAll();
+        }
+      }
+    } else if (action === "pick-self-trait") {
+      const side = actionEl.getAttribute("data-side");
+      const key = actionEl.getAttribute("data-key");
+      if (!key) return;
+      if (side === "a") state.selfCrossKeyA = key;
+      else if (side === "b") state.selfCrossKeyB = key;
+      const lab = document.getElementById("selfCrossLab");
+      const mount = document.getElementById("selfCrossResultMount");
+      if (lab && mount) {
+        lab.querySelectorAll("[data-action='pick-self-preset']").forEach(b => {
+          b.classList.toggle("active", b.getAttribute("data-ka") === state.selfCrossKeyA && b.getAttribute("data-kb") === state.selfCrossKeyB);
+        });
+        lab.querySelectorAll("[data-rail='self-a'] .trait-pill").forEach(b => {
+          b.classList.toggle("active", b.getAttribute("data-key") === state.selfCrossKeyA);
+        });
+        lab.querySelectorAll("[data-rail='self-b'] .trait-pill").forEach(b => {
+          b.classList.toggle("active-b", b.getAttribute("data-key") === state.selfCrossKeyB);
+        });
+        swapWithCrossfade(mount, renderSelfCrossResultHtml(getActiveProfile()));
+      } else {
+        renderAll();
+      }
+    } else if (action === "pick-rel-preset") {
+      const ka = actionEl.getAttribute("data-ka");
+      const kb = actionEl.getAttribute("data-kb");
+      if (ka && kb) {
+        state.relCrossKeyA = ka;
+        state.relCrossKeyB = kb;
+        const lab = document.getElementById("relCrossLab");
+        const mount = document.getElementById("relCrossResultMount");
+        if (lab && mount && state.profileA && state.profileB) {
+          lab.querySelectorAll("[data-action='pick-rel-preset']").forEach(b => {
+            b.classList.toggle("active", b.getAttribute("data-ka") === ka && b.getAttribute("data-kb") === kb);
+          });
+          lab.querySelectorAll("[data-rail='rel-a'] .trait-pill").forEach(b => {
+            b.classList.toggle("active", b.getAttribute("data-key") === ka);
+          });
+          lab.querySelectorAll("[data-rail='rel-b'] .trait-pill").forEach(b => {
+            b.classList.toggle("active-b", b.getAttribute("data-key") === kb);
+          });
+          swapWithCrossfade(mount, renderRelCrossResultHtml(state.profileA, state.profileB));
+        } else {
+          renderAll();
+        }
+      }
+    } else if (action === "pick-rel-trait") {
+      const side = actionEl.getAttribute("data-side");
+      const key = actionEl.getAttribute("data-key");
+      if (!key) return;
+      if (side === "a") state.relCrossKeyA = key;
+      else if (side === "b") state.relCrossKeyB = key;
+      const lab = document.getElementById("relCrossLab");
+      const mount = document.getElementById("relCrossResultMount");
+      if (lab && mount && state.profileA && state.profileB) {
+        lab.querySelectorAll("[data-action='pick-rel-preset']").forEach(b => {
+          b.classList.toggle("active", b.getAttribute("data-ka") === state.relCrossKeyA && b.getAttribute("data-kb") === state.relCrossKeyB);
+        });
+        lab.querySelectorAll("[data-rail='rel-a'] .trait-pill").forEach(b => {
+          b.classList.toggle("active", b.getAttribute("data-key") === state.relCrossKeyA);
+        });
+        lab.querySelectorAll("[data-rail='rel-b'] .trait-pill").forEach(b => {
+          b.classList.toggle("active-b", b.getAttribute("data-key") === state.relCrossKeyB);
+        });
+        swapWithCrossfade(mount, renderRelCrossResultHtml(state.profileA, state.profileB));
+      } else {
+        renderAll();
+      }
+    } else if (action === "open-modal-finder") {
+      openSetupModal({ openFinder: true });
     } else if (action === "set-mode") {
       const targetMode = actionEl.getAttribute("data-mode");
       if (targetMode === state.mode) return;
-      if (targetMode === "couple") {
-        if (state.isSamplePreview) {
-          state.mode = "couple";
-          state.inputB = cloneObj(appData.samples.leguin);
-          recomputeAllAndSynthesize({ save: false });
-          return;
-        }
-        if (!state.inputB || state.inputB.isSample) {
-          openSetupModal({ forceMode: "couple", forceSlot: "b" });
-          return;
-        }
+      closeProfilePopover({ silent: true });
+      if (targetMode === "couple" && !state.inputB) {
+        startOnboardingFlow({
+          step: "rel_context",
+          slot: "b",
+          subMode: "choose",
+          fromExisting: Boolean(state.inputA),
+          forceMode: "couple",
+          returnView: "almanac"
+        });
+        renderAll();
+        return;
       }
       state.mode = targetMode;
       if (state.mode === "solo" && state.tab === "synastry") state.tab = "wheel";
-      recomputeAllAndSynthesize({ save: !state.isSamplePreview });
+      recomputeAllAndSynthesize({ save: true });
+    } else if (action === "set-chart-system") {
+      const nextSys = actionEl.getAttribute("data-sys") || "placidus";
+      if (state.inputA) state.inputA.houseSystem = nextSys;
+      if (state.inputB) state.inputB.houseSystem = nextSys;
+      if (nextSys !== "magi") state.magiFrame = "geo";
+      state.selectedId = remapSelectionForModeChange(state.selectedId, nextSys, state.magiFrame, getActiveProfile());
+      recomputeAllAndSynthesize({ save: true });
+    } else if (action === "set-magi-frame") {
+      const nextFrame = actionEl.getAttribute("data-frame") === "helio" ? "helio" : "geo";
+      state.magiFrame = nextFrame;
+      state.selectedId = remapSelectionForModeChange(state.selectedId, "magi", nextFrame, getActiveProfile());
+      renderAll({ animateStage: false });
+    } else if (action === "toggle-wheel-options") {
+      state.showWheelOptions = !state.showWheelOptions;
+      updateWheelSelectionInPlace();
     } else if (action === "switch-slot") {
       const slot = actionEl.getAttribute("data-slot");
       if (slot && slot !== state.activeSlot) {
         state.activeSlot = slot;
-        renderAll();
+        renderAll({ animateStage: true });
       }
     } else if (action === "toggle-theme") {
       state.theme = state.theme === "night" ? "parchment" : "night";
       persistState();
-      renderAll();
+      renderHeader();
+      requestAnimationFrame(() => syncAllSlidingThumbs());
     } else if (action === "copy-share") {
-      if (state.isSamplePreview) {
-        openSetupModal();
-        showToast("Enter your chart details first to create a shareable link.");
+      closeProfilePopover({ silent: true });
+      if (!state.inputA) {
+        showToast("Create a profile first to generate a shareable link.");
         return;
       }
-      const hash = encodeShareFragment(state.mode, state.inputA, state.inputB);
-      const url = `${window.location.origin}${window.location.pathname}${hash}`;
+      const hash = encodeShareFragment(state.mode, state.inputA, state.inputB, state.relationshipContext);
+      const url = window.location.protocol === "file:"
+        ? `${window.location.href.split("#")[0]}${hash}`
+        : `${window.location.origin}${window.location.pathname}${hash}`;
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(url).then(() => {
-          showToast("Copied shareable link (encodes birth & type inputs).");
+          showToast("Copied shareable link.");
         });
       } else {
         window.location.hash = hash;
         showToast("Updated URL bar with shareable link.");
       }
     } else if (action === "set-tab") {
-      state.tab = actionEl.getAttribute("data-tab") || "wheel";
-      renderAll();
+      closeProfilePopover({ silent: true });
+      const nextTab = actionEl.getAttribute("data-tab") || "wheel";
+      if (nextTab === state.tab) return;
+      state.tab = nextTab;
+      renderAll({ animateStage: true });
     } else if (action === "select-item") {
       const id = actionEl.getAttribute("data-id") || "sun";
       state.selectedId = id;
       if (id.startsWith("house-")) state.pickerGroup = "houses";
-      else if (id.startsWith("pattern-")) state.pickerGroup = "patterns";
+      else if (id.startsWith("pattern-") || id.startsWith("magi-")) state.pickerGroup = "patterns";
       else state.pickerGroup = "planets";
-      renderAll();
+      updateWheelSelectionInPlace();
     } else if (action === "inspect-item") {
+      closeProfilePopover({ silent: true });
       const id = actionEl.getAttribute("data-id") || "sun";
+      const wasWheel = state.tab === "wheel";
       state.tab = "wheel";
       state.selectedId = id;
       if (id.startsWith("house-")) state.pickerGroup = "houses";
-      else if (id.startsWith("pattern-")) state.pickerGroup = "patterns";
+      else if (id.startsWith("pattern-") || id.startsWith("magi-")) state.pickerGroup = "patterns";
       else state.pickerGroup = "planets";
-      renderAll();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      if (wasWheel) {
+        updateWheelSelectionInPlace();
+        const card = document.getElementById("inspectorCard");
+        if (card) card.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+      } else {
+        renderAll({ animateStage: true });
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
+    } else if (action === "inspect-geo-item") {
+      closeProfilePopover({ silent: true });
+      const wasWheel = state.tab === "wheel" && state.magiFrame === "geo";
+      state.tab = "wheel";
+      state.magiFrame = "geo";
+      state.selectedId = actionEl.getAttribute("data-id") || "sun";
+      state.pickerGroup = "planets";
+      if (wasWheel) {
+        updateWheelSelectionInPlace();
+        const card = document.getElementById("inspectorCard");
+        if (card) card.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+      } else {
+        renderAll({ animateStage: !wasWheel });
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
+    } else if (action === "inspect-helio-item") {
+      closeProfilePopover({ silent: true });
+      const wasWheelHelio = state.tab === "wheel" && state.magiFrame === "helio";
+      state.tab = "wheel";
+      state.magiFrame = "helio";
+      state.selectedId = actionEl.getAttribute("data-id") || "earth";
+      state.pickerGroup = "planets";
+      if (wasWheelHelio) {
+        updateWheelSelectionInPlace();
+        const card = document.getElementById("inspectorCard");
+        if (card) card.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
+      } else {
+        renderAll({ animateStage: true });
+        window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      }
+    } else if (action === "open-helio-wheel") {
+      state.tab = "wheel";
+      state.magiFrame = "helio";
+      state.selectedId = "earth";
+      state.pickerGroup = "planets";
+      renderAll({ animateStage: true });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    } else if (action === "jump-fn-guide") {
+      const fnCode = actionEl.getAttribute("data-fn") || "Ni";
+      openFnGuideDrawer(fnCode, actionEl);
     } else if (action === "switch-to-item") {
       const slot = actionEl.getAttribute("data-slot") || "a";
       const id = actionEl.getAttribute("data-id") || "sun";
@@ -2250,108 +4106,174 @@ function setupGlobalEvents() {
       state.tab = "wheel";
       state.selectedId = id;
       if (id.startsWith("house-")) state.pickerGroup = "houses";
-      else if (id.startsWith("pattern-")) state.pickerGroup = "patterns";
+      else if (id.startsWith("pattern-") || id.startsWith("magi-")) state.pickerGroup = "patterns";
       else state.pickerGroup = "planets";
-      renderAll();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      renderAll({ animateStage: true });
+      window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
     } else if (action === "aspect-filter") {
       state.aspectFilter = actionEl.getAttribute("data-filter") || "patterns";
-      renderAll();
+      updateWheelSelectionInPlace();
     } else if (action === "picker-group") {
       state.pickerGroup = actionEl.getAttribute("data-group") || "planets";
-      renderAll();
-    } else if (action === "toggle-key") {
-      state.showKey = !state.showKey;
-      renderAll();
+      updateWheelSelectionInPlace();
     } else if (action === "select-synastry") {
       state.synastryId = actionEl.getAttribute("data-id") || "syn-1";
       renderAll();
-    } else if (action === "scroll-reading") {
-      const card = document.getElementById("inspectorCard");
-      if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
-    } else if (action === "scroll-wheel") {
-      const col = document.getElementById("wheelColumn");
-      if (col) col.scrollIntoView({ behavior: "smooth", block: "start" });
+    } else if (action === "set-transit-slot") {
+      state.transitCoupleSlot = actionEl.getAttribute("data-slot") || "a";
+      updateTransitsInPlace();
+    } else if (action === "jump-transit-today") {
+      state.transitUseNow = true;
+      state.transitDateStr = formatLocalIsoDate(new Date());
+      recomputeTransitsSync();
+      updateTransitsInPlace();
+    } else if (action === "jump-transit-date") {
+      const iso = actionEl.getAttribute("data-date");
+      if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+        state.transitDateStr = iso;
+        state.transitUseNow = false;
+        recomputeTransitsSync();
+        updateTransitsInPlace();
+      }
+    } else if (action === "step-transit-days") {
+      const deltaDays = Number(actionEl.getAttribute("data-days") || "0");
+      const cur = resolveTransitTargetDate(state.transitDateStr, { useNow: false });
+      const next = new Date(cur.getTime() + deltaDays * 86400000);
+      const clampedY = Math.max(1920, Math.min(2040, next.getFullYear()));
+      next.setFullYear(clampedY);
+      state.transitDateStr = formatLocalIsoDate(next);
+      state.transitUseNow = false;
+      recomputeTransitsSync();
+      updateTransitsInPlace();
     }
   });
-
-  window.addEventListener(
-    "scroll",
-    () => {
-      const btn = document.getElementById("mobileWheelJump");
-      const card = document.getElementById("inspectorCard");
-      if (!btn || !card || state.tab !== "wheel") {
-        if (btn) btn.classList.add("hidden");
-        return;
-      }
-      const rect = card.getBoundingClientRect();
-      if (rect.top < 120) btn.classList.remove("hidden");
-      else btn.classList.add("hidden");
-    },
-    { passive: true }
-  );
 }
 
 async function initApp() {
-  // Purge legacy v1 storage that accidentally persisted sample label "Carl Sagan"
   try {
     localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch (_e) { /* noop */ }
 
-  const [chironResp, citiesResp, samplesResp] = await Promise.all([
-    fetch("./data/chiron_1920_2040.json"),
-    fetch("./data/cities.json"),
-    fetch("./data/samples.json")
-  ]);
-  appData.chironTable = await chironResp.json();
-  const citiesJson = await citiesResp.json();
-  appData.cities = citiesJson.cities || [];
-  appData.samples = await samplesResp.json();
+  if (globalThis.__PRELOADED_DATA__?.chironTable) {
+    appData.chironTable = globalThis.__PRELOADED_DATA__.chironTable;
+  } else {
+    const chironResp = await fetch("./data/chiron_1920_2040.json");
+    appData.chironTable = await chironResp.json();
+  }
+
+  setupOnboardingEvents({
+    render: () => renderAll({ animateStage: true }),
+    showToast,
+    exitOnboardingToAlmanac: () => {
+      if (!state.profileA) {
+        state.viewMode = "onboarding";
+        startOnboardingFlow({ step: "welcome", slot: "a", forceMode: "solo", returnView: "onboarding" });
+        renderAll();
+        return;
+      }
+      state.viewMode = "almanac";
+      state.mode = state.profileB ? "couple" : "solo";
+      if (!state.profileB && state.tab === "synastry") state.tab = state.profileA.isTypologyOnly ? "wiring" : "wheel";
+      renderAll({ animateStage: true });
+    },
+    commitOnboardingPassport: ({ mode, relationshipContext, inputA, inputB, provenanceA, provenanceB }) => {
+      state.viewMode = "almanac";
+      state.isSamplePreview = false;
+      state.isSharedPreview = false;
+      state.mode = mode === "couple" && inputB ? "couple" : "solo";
+      state.relationshipContext = normalizeRelationshipContext(relationshipContext);
+      state.inputA = inputA;
+      state.inputA.label = resolveDisplayLabel(state.inputA, state.mode, "a");
+      if (state.mode === "couple" && inputB) {
+        state.inputB = inputB;
+        state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
+        if (!state.inputA.birthSkipped && !state.inputB.birthSkipped) {
+          state.inputB.houseSystem = state.inputA.houseSystem || "placidus";
+        }
+      } else {
+        state.inputB = null;
+      }
+      state.provenanceA = provenanceA || createEmptyProvenance();
+      state.provenanceB = provenanceB || createEmptyProvenance();
+      state.activeSlot = "a";
+      state.tab = state.mode === "couple"
+        ? "synastry"
+        : state.inputA.birthSkipped
+          ? "wiring"
+          : "wheel";
+      state.selectedId = state.inputA.houseSystem === "magi" && state.magiFrame === "helio" ? "earth" : "sun";
+      if (window.location.hash && window.location.protocol !== "file:") {
+        history.replaceState(null, "", window.location.pathname + window.location.search);
+      } else if (window.location.hash) {
+        window.location.hash = "";
+      }
+      recomputeAllAndSynthesize({ save: true });
+      showToast("Saved Profile Passport locally.");
+    },
+    applyImportedPassport: passport => {
+      state.viewMode = "almanac";
+      state.isSamplePreview = false;
+      state.isSharedPreview = false;
+      state.mode = passport.mode;
+      state.relationshipContext = passport.relationshipContext;
+      state.theme = passport.theme;
+      state.inputA = passport.inputA;
+      state.inputB = passport.inputB;
+      state.provenanceA = passport.provenanceA;
+      state.provenanceB = passport.provenanceB;
+      state.tab = state.mode === "couple" ? "synastry" : state.inputA.birthSkipped ? "wiring" : "wheel";
+      recomputeAllAndSynthesize({ save: true });
+      showToast("Restored Profile Passport from backup.");
+    }
+  });
 
   setupGlobalEvents();
 
-  // Priority 1: #v1= shared URL fragment (read-only preview so friend's localStorage stays safe)
+  // Priority 1: #v1= shared URL fragment
   const shared = decodeShareFragment(window.location.hash);
   if (shared) {
+    state.viewMode = "almanac";
     state.isSamplePreview = false;
     state.isSharedPreview = true;
     state.mode = shared.mode;
+    state.relationshipContext = shared.relationshipContext || "romantic";
     state.inputA = shared.inputA;
     state.inputB = shared.inputB;
+    if (state.mode === "couple") state.tab = "synastry";
+    else if (state.inputA?.birthSkipped) state.tab = "wiring";
     await recomputeAllAndSynthesize({ save: false });
     return;
   }
 
-  // Priority 2: Valid user-saved v2 localStorage profile
-  try {
-    const savedRaw = localStorage.getItem(STORAGE_KEY);
-    if (savedRaw) {
-      const saved = JSON.parse(savedRaw);
-      if (saved && saved.inputA && !saved.inputA.isSample) {
-        state.isSamplePreview = false;
-        state.isSharedPreview = false;
-        state.mode = saved.mode === "couple" && saved.inputB && !saved.inputB.isSample ? "couple" : "solo";
-        state.theme = saved.theme === "parchment" ? "parchment" : "night";
-        state.inputA = saved.inputA;
-        state.inputB = saved.inputB && !saved.inputB.isSample ? saved.inputB : null;
-        await recomputeAllAndSynthesize({ save: false });
-        return;
-      }
-    }
-  } catch (_e) {
-    // Fall through to first-visit onboarding
+  // Priority 2: Valid user-saved v1 Passport or migrated v2 localStorage profile
+  const savedPassport = loadSavedPassport();
+  if (savedPassport) {
+    state.viewMode = "almanac";
+    state.isSamplePreview = false;
+    state.isSharedPreview = false;
+    state.mode = savedPassport.mode;
+    state.relationshipContext = savedPassport.relationshipContext;
+    state.theme = savedPassport.theme;
+    state.inputA = savedPassport.inputA;
+    state.inputB = savedPassport.inputB;
+    state.provenanceA = savedPassport.provenanceA;
+    state.provenanceB = savedPassport.provenanceB;
+    if (state.inputA?.birthSkipped && state.tab !== "synastry") state.tab = "wiring";
+    await recomputeAllAndSynthesize({ save: false });
+    return;
   }
 
-  // Priority 3: Synchronous sample preview underneath + IMMEDIATE clean blank Setup Modal (zero network delay)
-  state.isSamplePreview = true;
+  // Priority 3: First-time visitor -> Welcome Splash Page (no sample profile fallback)
+  state.isSamplePreview = false;
   state.isSharedPreview = false;
   state.mode = "solo";
-  state.inputA = cloneObj(appData.samples.sagan);
+  state.inputA = null;
   state.inputB = null;
-  recomputeChartsSync();
+  state.profileA = null;
+  state.profileB = null;
   state.synthStatus = "ready";
+  startOnboardingFlow({ step: "welcome", slot: "a", forceMode: "solo", returnView: "onboarding" });
   renderAll();
-  openSetupModal({ forceMode: "solo", forceSlot: "a" });
 }
 
 initApp();
