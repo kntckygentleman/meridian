@@ -51,8 +51,11 @@ export const state = {
   transitsB: null,
   inputA: null,
   inputB: null,
+  savedPeople: [],
+  activePersonId: null,
   provenanceA: createEmptyProvenance(),
   provenanceB: createEmptyProvenance(),
+  transitShowTechnical: false,
   profileA: null,
   profileB: null,
   synastry: null,
@@ -64,6 +67,9 @@ export const state = {
   modalOpen: false,
   modalMode: "solo",
   modalSlot: "a",
+  modalPersonId: null,
+  modalRelationshipContext: "romantic",
+  modalProvB: createEmptyProvenance(),
   draftA: null,
   draftB: null,
   modalError: "",
@@ -74,10 +80,11 @@ export const state = {
   cityDropdownMatches: [],
   cityHighlightIdx: 0,
   onboarding: {
-    step: "welcome", // "welcome" | "birth" | "lens" | "mbti" | "enneagram" | "instinct" | "summary"
+    step: "welcome", // "welcome" | "rel_context" | "name" | "birth_date" | "birth_time" | "birth_city" | "lens" | "mbti" | "enneagram" | "instinct" | "summary"
     mode: "solo", // "solo" | "couple"
     relationshipContext: "romantic",
     slot: "a", // "a" | "b"
+    editingPersonId: null,
     subMode: "choose", // "choose" | "quiz" | "result" | "manual"
     draftA: null,
     draftB: null,
@@ -85,6 +92,7 @@ export const state = {
     provB: createEmptyProvenance(),
     quizCursor: 0,
     quizAnswers: {},
+    tiebreakerQuestion: null,
     wingCursor: 0,
     wingCore: null,
     wingAnswers: {},
@@ -324,6 +332,8 @@ export function persistState() {
     inputA: state.inputA,
     inputB: state.inputB,
     provenanceA: state.provenanceA,
-    provenanceB: state.provenanceB
+    provenanceB: state.provenanceB,
+    savedPeople: state.savedPeople,
+    activePersonId: state.activePersonId
   });
 }

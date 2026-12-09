@@ -244,8 +244,35 @@ export function detectSignaturePatterns(items, houses, aspects) {
   return patterns;
 }
 
+function synastryContextWeight(ka, kb, ctx) {
+  const pair = [ka, kb].sort().join(":");
+  if (ctx === "professional") {
+    const proBodies = new Set(["mc", "saturn", "mars", "mercury", "sun", "jupiter"]);
+    let w = (proBodies.has(ka) ? 3.2 : 0) + (proBodies.has(kb) ? 3.2 : 0);
+    if (ka === "mc" || kb === "mc") w += 2.6;
+    if (pair === "mars:saturn" || pair === "saturn:sun" || pair === "mars:mercury" || pair === "mercury:saturn") w += 2.4;
+    if (pair === "mars:sun" || pair === "jupiter:mc" || pair === "mercury:sun" || pair === "jupiter:mars") w += 1.6;
+    if (pair === "mars:venus" || pair === "moon:venus") w -= 2.2;
+    return w;
+  }
+  if (ctx === "platonic") {
+    const platBodies = new Set(["mercury", "jupiter", "moon", "sun", "venus"]);
+    let w = (platBodies.has(ka) ? 2.8 : 0) + (platBodies.has(kb) ? 2.8 : 0);
+    if (pair === "mercury:mercury" || pair === "mercury:moon" || pair === "jupiter:mercury" || pair === "jupiter:sun") w += 2.6;
+    if (pair === "mercury:sun" || pair === "jupiter:moon" || pair === "jupiter:venus" || pair === "moon:sun") w += 1.5;
+    if (pair === "mars:venus") w -= 1.8;
+    return w;
+  }
+  const romBodies = new Set(["venus", "moon", "mars", "sun", "asc"]);
+  let w = (romBodies.has(ka) ? 3.2 : 0) + (romBodies.has(kb) ? 3.2 : 0);
+  if (pair === "mars:venus" || pair === "moon:venus" || pair === "sun:venus" || pair === "moon:sun" || pair === "moon:moon") w += 2.5;
+  if (pair === "asc:venus" || pair === "mars:moon" || pair === "asc:moon") w += 1.6;
+  return w;
+}
+
 // Compute ranked cross-chart synastry links between Profile A and Profile B
-export function computeSynastryPairs(profileA, profileB) {
+export function computeSynastryPairs(profileA, profileB, relationshipContext = "romantic") {
+  const ctx = relationshipContext === "platonic" || relationshipContext === "professional" ? relationshipContext : "romantic";
   const personalSet = new Set(["sun", "moon", "mercury", "venus", "mars", "asc", "mc"]);
   const includeAnglesA = !profileA.timeUnknown && profileA.effectiveHouseSystem !== "magi" && profileA.items.asc && profileA.items.mc;
   const includeAnglesB = !profileB.timeUnknown && profileB.effectiveHouseSystem !== "magi" && profileB.items.asc && profileB.items.mc;
@@ -266,9 +293,10 @@ export function computeSynastryPairs(profileA, profileB) {
         const maxOrb = bothOuter ? 4.0 : Math.min(6.5, meta.orb);
         const orb = Math.abs(diff - meta.angle);
         if (orb <= maxOrb) {
-          const personalBonus = (personalSet.has(ka) ? 3.5 : 0) + (personalSet.has(kb) ? 3.5 : 0);
-          const luminaryBonus = (ka === "sun" || ka === "moon" ? 2 : 0) + (kb === "sun" || kb === "moon" ? 2 : 0);
-          const score = personalBonus + luminaryBonus + (8 - orb);
+          const personalBonus = (personalSet.has(ka) ? 2.6 : 0) + (personalSet.has(kb) ? 2.6 : 0);
+          const luminaryBonus = (ka === "sun" || ka === "moon" ? 1.5 : 0) + (kb === "sun" || kb === "moon" ? 1.5 : 0);
+          const ctxBonus = synastryContextWeight(ka, kb, ctx);
+          const score = personalBonus + luminaryBonus + ctxBonus + (8 - orb);
           raw.push({
             aNode: ka,
             bNode: kb,
@@ -339,5 +367,5 @@ export function computeSynastryPairs(profileA, profileB) {
     });
   }
 
-  return { synastryLinks: links, wheelChords };
+  return { synastryLinks: links, wheelChords, relationshipContext: ctx };
 }

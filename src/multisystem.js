@@ -4,6 +4,7 @@
 
 import { normalizeDeg } from "./ephemeris.js";
 import { ordinalHouse } from "./houses.js";
+import { ASPECT_META } from "./patterns.js";
 import {
   ENNEAGRAM_CORES,
   FUNCTION_META,
@@ -35,8 +36,51 @@ const PLAIN_ELEMENT_STYLE = {
 
 const PLAIN_INSTINCT_PHRASE = {
   sp: "home base, sleep, health, finances, and material steadiness",
-  sx: "close one-on-one chemistry, deep focus, and absorbing pursuits",
+  sx: "magnetic intensity, selective chemistry, and all-in creative focus",
   so: "shared belonging, group morale, and staying tuned in to your circle"
+};
+
+const STRESS_ROLE_WORD = {
+  Ni: "tunnel vision under exhaustion",
+  Ne: "scattered contingency worry",
+  Ti: "over-critical analysis under strain",
+  Te: "blunt control when overloaded",
+  Fi: "private emotional withdrawal",
+  Fe: "over-absorbing everyone else's mood",
+  Si: "rigid routine and detail anxiety",
+  Se: "impulsive sensory overload"
+};
+
+const STRESS_DEESCALATION = {
+  Ni: "Step back from predicting worst-case outcomes, ask a grounded ally for plain facts, and focus only on the next physical step.",
+  Ne: "Stop opening extra branches for a moment, pick one small tangible task, and finish it before sketching the next idea.",
+  Ti: "Step away from solo nitpicking, talk in plain terms with someone you trust, and remember that partial progress still counts.",
+  Te: "Slow the pace for ten minutes, ask what context others are seeing, and let people finish before fixing the workflow.",
+  Fi: "Name one honest boundary aloud before retreating silently so the people around you are not guessing what happened.",
+  Fe: "Pause before managing anyone else's feelings, check what you need first, and take ten quiet minutes alone.",
+  Si: "Zoom out from minor slipups, drop non-essential errands today, and rest before troubleshooting small details.",
+  Se: "Take a slow breath away from screens and loud rooms, postpone big purchases, and sleep on any sudden impulse."
+};
+
+const ENN_ROLE_WORD = {
+  1: "integrity and getting standards right",
+  2: "warmth and being needed by others",
+  3: "competence, drive, and measurable results",
+  4: "authenticity and honest emotional depth",
+  5: "autonomy, competence, and mental clarity",
+  6: "trust, foresight, and clear footing",
+  7: "fresh options, freedom, and momentum",
+  8: "strength, protection, and clean directness",
+  9: "calm, harmony, and steady belonging"
+};
+
+const INST_ROLE_WORD = {
+  "sp/sx": "personal stability and intense selective focus",
+  "sp/so": "material steadiness and reliable group roots",
+  "sx/sp": "all-in chemistry grounded by practical comfort",
+  "sx/so": "magnetic focus paired with social energy",
+  "so/sp": "group belonging backed by steady practicality",
+  "so/sx": "community reading and high-voltage chemistry"
 };
 
 function lcFirst(s) {
@@ -149,11 +193,12 @@ export function listProfileActiveTraits(profile) {
     list.push({
       key: "mbti:stress",
       group: "Myers-Briggs Mind",
-      shortPill: `${m.code} Stress Tell`,
+      shortPill: `${m.code} Pressure Tell`,
       title: `${m.code} Pressure Blind Spot`,
       fnCode: stress,
       mbtiCode: m.code,
-      roleWord: "exhaustion recovery",
+      isStress: true,
+      roleWord: STRESS_ROLE_WORD[stress] || FUNCTION_META[stress].shortTag.toLowerCase(),
       plainSummary: FUNCTION_META[stress].underStress
     });
   }
@@ -169,7 +214,7 @@ export function listProfileActiveTraits(profile) {
       title: `Enneagram ${wTag}: ${c.center} Center`,
       ennCore: c.num,
       ennCenter: c.center,
-      roleWord: "core emotional motivation",
+      roleWord: ENN_ROLE_WORD[c.num] || lcFirst(c.coreDrive).replace(/\.$/, ""),
       plainSummary: `Enneagram ${wTag}${wingTxt} protects ${lcFirst(c.coreDrive)}`
     });
   }
@@ -180,11 +225,11 @@ export function listProfileActiveTraits(profile) {
     list.push({
       key: "inst:stack",
       group: "Everyday Priorities",
-      shortPill: `${INSTINCT_DRIVE_META[stackOrder.dom].shortName} Priorities`,
+      shortPill: `${INSTINCT_DRIVE_META[stackOrder.dom].shortName} / ${INSTINCT_DRIVE_META[stackOrder.aux].shortName} Stack`,
       title: st.label,
       instCode: st.code,
       stackOrder,
-      roleWord: "daily attention and energy priorities",
+      roleWord: INST_ROLE_WORD[st.code] || `${INSTINCT_DRIVE_META[stackOrder.dom].shortName.toLowerCase()} and ${INSTINCT_DRIVE_META[stackOrder.aux].shortName.toLowerCase()} priorities`,
       plainSummary: `Day-to-day focus puts ${PLAIN_INSTINCT_PHRASE[stackOrder.dom]} ahead of ${PLAIN_INSTINCT_PHRASE[stackOrder.aux]}.`
     });
   }
@@ -260,7 +305,7 @@ export function buildSoloMultisystemSynthesis(profile) {
       id: "instinct",
       label: "Everyday Priorities",
       value: `${instObj.code} (${INSTINCT_DRIVE_META[stackOrder.dom].shortName} first)`,
-      meaning: "Ranks home base, one-on-one depth, and social radar in real life."
+      meaning: "Ranks home base, magnetic intensity and edge, and social radar in real life."
     });
   } else {
     skippedPillars.push({ id: "instinct", label: "Everyday Priorities", inviteHint: "Find or pick what grabs daily focus" });
@@ -561,6 +606,25 @@ export function computeSelfLayerCrossRef(profile, rawKeyA, rawKeyB) {
     };
   }
 
+  if (tA.isStress || tB.isStress) {
+    const stressTrait = tA.isStress ? tA : tB;
+    const steadyTrait = tA.isStress ? tB : tA;
+    const tip = STRESS_DEESCALATION[stressTrait.fnCode] || "Slow down and confirm assumptions plainly before reacting.";
+    const sameSelfRole = stressTrait.roleWord === steadyTrait.roleWord;
+    return {
+      leftTrait: tA,
+      rightTrait: tB,
+      badge: `${steadyTrait.group} x Pressure Tell`,
+      headline: `How ${steadyTrait.shortPill} Meets ${stressTrait.shortPill}`,
+      paragraphs: [
+        `${steadyTrait.plainSummary} Under heavy strain, ${lcFirst(stressTrait.plainSummary)}`,
+        sameSelfRole
+          ? `Because both patterns touch ${stressTrait.roleWord}, fatigue can escalate quickly if you skip a pause. ${tip}`
+          : `Watching how ${steadyTrait.roleWord} reacts when ${stressTrait.roleWord} surfaces keeps a tiring week from snowballing. ${tip}`
+      ]
+    };
+  }
+
   return {
     leftTrait: tA,
     rightTrait: tB,
@@ -568,7 +632,9 @@ export function computeSelfLayerCrossRef(profile, rawKeyA, rawKeyB) {
     headline: `How ${tA.shortPill} Meets ${tB.shortPill}`,
     paragraphs: [
       `${tA.plainSummary} Alongside that, ${lcFirst(tB.plainSummary)}`,
-      `When both are active on an ordinary week, your focus on ${tA.roleWord} pairs directly with ${tB.roleWord}. Keeping both visible helps prevent one strength from crowding out the other.`
+      tA.roleWord === tB.roleWord
+        ? `When both are active on an ordinary week, they converge directly on ${tA.roleWord}. Keeping that shared anchor balanced prevents over-correction.`
+        : `When both are active on an ordinary week, your focus on ${tA.roleWord} pairs directly with ${tB.roleWord}. Keeping both visible helps prevent one strength from crowding out the other.`
     ]
   };
 }
@@ -577,33 +643,77 @@ export function computeSelfLayerCrossRef(profile, rawKeyA, rawKeyB) {
 // Pillar 2: Relationship Analysis (Romantic | Platonic | Professional) + A x B Explorer
 // ============================================================================
 
+const INSTINCT_BY_CONTEXT = {
+  romantic: {
+    sp: "comfort at home, sleep, shared finances, and steady routines",
+    sx: "magnetic pull, undivided attention, and emotional intensity",
+    so: "shared social circles, warmth with family, and feeling like a visible team"
+  },
+  platonic: {
+    sp: "comfortable hangouts, practical reliability, and low-key routines",
+    sx: "deep one-on-one talks, intense shared hobbies, and unfiltered candor",
+    so: "group traditions, mutual friends, and reading the room together"
+  },
+  professional: {
+    sp: "clean logistics, budget discipline, and predictable pacing",
+    sx: "high-stakes creative bets, sharp focus, and pushing big ideas all the way",
+    so: "team morale, stakeholder alignment, and clear cross-group communication"
+  }
+};
+
+const ENN_CENTER_BY_CONTEXT = {
+  romantic: {
+    Gut: "instinctive boundaries and physical peace",
+    Heart: "felt appreciation and emotional closeness",
+    Head: "predictable trust and clear reassurance"
+  },
+  platonic: {
+    Gut: "easy honesty and mutual respect",
+    Heart: "loyalty and genuine personal recognition",
+    Head: "shared curiosity and dependable candor"
+  },
+  professional: {
+    Gut: "clean ownership and high-integrity execution",
+    Heart: "recognition, morale, and audience awareness",
+    Head: "rigorous planning and risk foresight"
+  }
+};
+
 export function getRelationshipPresetPairs(profileA, profileB, rawContext = "romantic") {
   const ctx = normalizeContext(rawContext);
   const presets = [];
   const hasA = k => listProfileActiveTraits(profileA).some(t => t.key === k);
   const hasB = k => listProfileActiveTraits(profileB).some(t => t.key === k);
+  const addIf = (id, label, keyA, keyB) => {
+    if (hasA(keyA) && hasB(keyB)) presets.push({ id, label, keyA, keyB });
+  };
 
-  if (hasA("mbti:lead") && hasB("mbti:lead")) {
-    presets.push({ id: "mind-mind", label: "Mind x Mind", keyA: "mbti:lead", keyB: "mbti:lead" });
-  }
-  if (hasA("enn:core") && hasB("enn:core")) {
-    presets.push({ id: "drive-drive", label: "Drive x Drive", keyA: "enn:core", keyB: "enn:core" });
-  }
-  if (hasA("inst:stack") && hasB("inst:stack")) {
-    presets.push({ id: "inst-inst", label: "Daily Priorities", keyA: "inst:stack", keyB: "inst:stack" });
-  }
-  if (hasA("sky:mercury") && hasB("sky:mercury")) {
-    presets.push({ id: "talk-style", label: "How You Talk", keyA: "sky:mercury", keyB: "sky:mercury" });
-  }
-  if (ctx === "romantic" && hasA("sky:venus") && hasB("sky:mars")) {
-    presets.push({ id: "chem", label: "Warmth & Spark", keyA: "sky:venus", keyB: "sky:mars" });
-  } else if (ctx === "professional" && hasA("mbti:lead") && hasB("sky:mars")) {
-    presets.push({ id: "work-drive", label: "Thinking x Execution", keyA: "mbti:lead", keyB: "sky:mars" });
-  } else if (hasA("sky:sun") && hasB("mbti:lead")) {
-    presets.push({ id: "cross-core", label: "Purpose x Mind", keyA: "sky:sun", keyB: "mbti:lead" });
-  }
-  if (hasA("sky:moon") && hasB("enn:core")) {
-    presets.push({ id: "stress-care", label: "Rest x Core Motive", keyA: "sky:moon", keyB: "enn:core" });
+  if (ctx === "romantic") {
+    addIf("rom-chem", "Warmth & Spark", "sky:venus", "sky:mars");
+    addIf("rom-home", "Emotional Home", "sky:moon", "sky:moon");
+    addIf("rom-care", "Affection & Care", "sky:venus", "sky:moon");
+    addIf("rom-rhythm", "Home & Daily Rhythm", "inst:stack", "inst:stack");
+    addIf("rom-needs", "Core Needs", "enn:core", "enn:core");
+    addIf("rom-repair", "Repair Under Stress", "mbti:stress", "mbti:stress");
+    addIf("rom-mind", "Mind x Mind", "mbti:lead", "mbti:lead");
+    addIf("rom-support", "Support Style", "mbti:aux", "enn:core");
+  } else if (ctx === "platonic") {
+    addIf("plat-talk", "Conversation & Banter", "sky:mercury", "sky:mercury");
+    addIf("plat-mind", "Shared Wavelength", "mbti:lead", "mbti:lead");
+    addIf("plat-tempo", "Hangout Tempo", "inst:stack", "inst:stack");
+    addIf("plat-loyalty", "Loyalty & Values", "enn:core", "enn:core");
+    addIf("plat-humor", "Mood & Humor", "sky:moon", "sky:mercury");
+    addIf("plat-friction", "When Friction Hits", "mbti:aux", "mbti:stress");
+    addIf("plat-sun", "Purpose & Energy", "sky:sun", "sky:sun");
+  } else {
+    addIf("pro-decision", "Decision Style", "mbti:lead", "mbti:lead");
+    addIf("pro-exec", "Strategy x Execution", "mbti:lead", "sky:mars");
+    addIf("pro-feedback", "Feedback & Candor", "sky:mercury", "sky:mercury");
+    addIf("pro-standards", "Standards & Accountability", "sky:saturn", "sky:sun");
+    addIf("pro-priority", "Work Priorities", "inst:stack", "inst:stack");
+    addIf("pro-stress", "Deadline Stress", "mbti:stress", "mbti:stress");
+    addIf("pro-motive", "Core Motivation", "enn:core", "enn:core");
+    addIf("pro-pace", "Execution Pace", "sky:mars", "sky:saturn");
   }
 
   if (!presets.length) {
@@ -626,133 +736,217 @@ export function buildRelationshipMultisystem(profileA, profileB, rawContext = "r
   const cogBridge = buildCoupleCognitiveBridge(profileA.mbti, profileB.mbti, profileA.name, profileB.name, context);
   const plainMindShorthand = cogBridge
     ? (cogBridge.sharedFunctions.length >= 2
-        ? `{{PERSON_A}} (${cogBridge.typeA.code}) and {{PERSON_B}} (${cogBridge.typeB.code}) share ${cogBridge.sharedFunctions.slice(0, 2).map(fn => FUNCTION_META[fn].shortTag.toLowerCase()).join(" and ")}, giving you fast unspoken shorthand.`
-        : `{{PERSON_A}} (${cogBridge.typeA.code}) and {{PERSON_B}} (${cogBridge.typeB.code}) approach decisions from complementary mental angles, balancing ${FUNCTION_META[cogBridge.typeA.stack[0]].shortTag.toLowerCase()} with ${FUNCTION_META[cogBridge.typeB.stack[0]].shortTag.toLowerCase()}.`)
+        ? `{{PERSON_A}} (${cogBridge.typeA.code}) and {{PERSON_B}} (${cogBridge.typeB.code}) share ${cogBridge.sharedFunctions.slice(0, 2).map(fn => FUNCTION_META[fn].shortTag.toLowerCase()).join(" and ")}, giving you quick mutual shorthand.`
+        : `{{PERSON_A}} (${cogBridge.typeA.code}) and {{PERSON_B}} (${cogBridge.typeB.code}) approach problems from complementary angles, pairing ${FUNCTION_META[cogBridge.typeA.stack[0]].shortTag.toLowerCase()} with ${FUNCTION_META[cogBridge.typeB.stack[0]].shortTag.toLowerCase()}.`)
     : "";
   const plainMindRepair = cogBridge
-    ? `Under stress, {{PERSON_A}} leans on ${FUNCTION_META[cogBridge.typeA.stack[0]].shortTag.toLowerCase()} while {{PERSON_B}} leans on ${FUNCTION_META[cogBridge.typeB.stack[0]].shortTag.toLowerCase()}. Naming upfront whether you want open brainstorming or a settled decision prevents cross-talk.`
+    ? `Under pressure, {{PERSON_A}} falls back on ${FUNCTION_META[cogBridge.typeA.stack[0]].shortTag.toLowerCase()} while {{PERSON_B}} reaches for ${FUNCTION_META[cogBridge.typeB.stack[0]].shortTag.toLowerCase()}. Naming upfront whether you want open exploration or a settled call prevents cross-talk.`
     : "";
   const ennA = profileA.ennCore ? ENNEAGRAM_CORES[profileA.ennCore] : null;
   const ennB = profileB.ennCore ? ENNEAGRAM_CORES[profileB.ennCore] : null;
   const instA = getStackOrder(profileA.instinct);
   const instB = getStackOrder(profileB.instinct);
+  const instCtxMap = INSTINCT_BY_CONTEXT[context];
+  const centerCtxMap = ENN_CENTER_BY_CONTEXT[context];
 
   // Overview tailored by relationship lens + active systems
   const overview = [];
   const topSyn = synastryBundle?.synastryLinks?.[0];
+  const topSynTag = topSyn ? (ASPECT_META[topSyn.aspectType]?.friendlyTag || topSyn.tag || topSyn.aspectType || "strong alignment").toLowerCase() : "";
   const topChiron = magiCoupleBundle?.chironLinks?.[0];
 
   if (context === "romantic") {
     if (hasBothSky && topSyn) {
       overview.push(
-        `As romantic partners, {{PERSON_A}} and {{PERSON_B}} show strong pull right where {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} meets {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name}.`
+        `In close romance, {{PERSON_A}} and {{PERSON_B}} feel immediate magnetism where {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} meets {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name}.`
       );
     } else if (hasBothSky && topChiron) {
       overview.push(
-        `As romantic partners, {{PERSON_A}} and {{PERSON_B}} carry noticeable warmth and mutual recognition centered around ${topChiron.partnerName} and Chiron.`
+        `In romance, {{PERSON_A}} and {{PERSON_B}} share steady affection and personal recognition centered around ${topChiron.partnerName} and Chiron.`
       );
     } else if (cogBridge) {
-      overview.push(plainMindShorthand);
+      overview.push(`At home and in romance, ${lcFirst(plainMindShorthand)}`);
     } else {
-      overview.push(`{{PERSON_A}} and {{PERSON_B}} bring distinct personal rhythms together in romantic life, blending what matters most to each person.`);
+      overview.push(`{{PERSON_A}} and {{PERSON_B}} bring distinct emotional cadences together in romantic life, balancing closeness with personal breathing room.`);
     }
   } else if (context === "platonic") {
     if (cogBridge) {
       overview.push(
-        `As friends or close companions, ${lcFirst(plainMindShorthand)}`
+        `As friends, ${lcFirst(plainMindShorthand)} Conversations move easily between candid stories and practical check-ins.`
       );
     } else if (hasBothSky && topSyn) {
       overview.push(
-        `In friendship, {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name} set an engaging shared conversational rhythm.`
+        `In friendship, {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name} set an easy, candid rhythm.`
       );
     } else {
-      overview.push(`As friends, {{PERSON_A}} and {{PERSON_B}} trade candid perspectives that make hanging out effortless.`);
+      overview.push(`As friends, {{PERSON_A}} and {{PERSON_B}} trade honest viewpoints that keep hangouts lively without social performance.`);
     }
   } else {
     if (cogBridge) {
       overview.push(
-        `As collaborators or teammates, ${lcFirst(plainMindShorthand)} Pairing both mental habits turns brainstorms into finished deliverables.`
+        `On shared work, ${lcFirst(plainMindShorthand)} Splitting discovery from execution turns early ideas into shipped results.`
       );
     } else if (hasBothSky && topSyn) {
       overview.push(
-        `Working side by side, {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} activates {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name} around shared problem solving.`
+        `Working side by side, {{PERSON_A}}'s ${profileA.items[topSyn.aNode].signName} ${profileA.items[topSyn.aNode].name} engages {{PERSON_B}}'s ${profileB.items[topSyn.bNode].signName} ${profileB.items[topSyn.bNode].name} around accountability and output.`
       );
     } else {
-      overview.push(`Working together, {{PERSON_A}} and {{PERSON_B}} divide ownership best when each person plays to their natural pace.`);
+      overview.push(`Working together, {{PERSON_A}} and {{PERSON_B}} move fastest when decision rights and deadlines are named explicitly.`);
     }
   }
 
-  // Second overview paragraph combining Drive & Instincts & Sky
+  // Second overview paragraph tailored cleanly by lens
   const parts2 = [];
   if (ennA && ennB) {
-    parts2.push(`At the motivational core, {{PERSON_A}}'s ${ennA.center.toLowerCase()}-center priorities (Type ${ennA.num}) meet {{PERSON_B}}'s ${ennB.center.toLowerCase()}-center drive (Type ${ennB.num}).`);
+    const focusA = centerCtxMap[ennA.center] || ennA.center.toLowerCase();
+    const focusB = centerCtxMap[ennB.center] || ennB.center.toLowerCase();
+    if (context === "professional") {
+      parts2.push(`At work, {{PERSON_A}} pushes for ${focusA} (Type ${ennA.num}) while {{PERSON_B}} optimizes for ${focusB} (Type ${ennB.num}).`);
+    } else if (context === "platonic") {
+      parts2.push(`In friendship, {{PERSON_A}} values ${focusA} (Type ${ennA.num}) while {{PERSON_B}} leans toward ${focusB} (Type ${ennB.num}).`);
+    } else {
+      parts2.push(`Emotionally, {{PERSON_A}} seeks ${focusA} (Type ${ennA.num}) while {{PERSON_B}} prioritizes ${focusB} (Type ${ennB.num}).`);
+    }
   }
   if (instA && instB) {
     const alignedLead = instA.dom === instB.dom;
-    parts2.push(
-      alignedLead
-        ? `Both put ${PLAIN_INSTINCT_PHRASE[instA.dom]} at the top of daily life, creating natural agreement on how time gets spent.`
-        : `Day to day, {{PERSON_A}} puts ${PLAIN_INSTINCT_PHRASE[instA.dom]} first while {{PERSON_B}} leads with ${PLAIN_INSTINCT_PHRASE[instB.dom]}.`
-    );
+    if (context === "professional") {
+      parts2.push(
+        alignedLead
+          ? `Both naturally prioritize ${instCtxMap[instA.dom]} on active projects, making day-to-day coordination straightforward.`
+          : `On projects, {{PERSON_A}} watches ${instCtxMap[instA.dom]} first while {{PERSON_B}} leads with ${instCtxMap[instB.dom]}.`
+      );
+    } else if (context === "platonic") {
+      parts2.push(
+        alignedLead
+          ? `Both gravitate toward ${instCtxMap[instA.dom]}, giving shared time an effortless natural groove.`
+          : `When hanging out, {{PERSON_A}} leans toward ${instCtxMap[instA.dom]} while {{PERSON_B}} brings energy for ${instCtxMap[instB.dom]}.`
+      );
+    } else {
+      parts2.push(
+        alignedLead
+          ? `In daily life, both put ${instCtxMap[instA.dom]} first, creating natural agreement on shared evenings and plans.`
+          : `Day to day, {{PERSON_A}} puts ${instCtxMap[instA.dom]} first while {{PERSON_B}} leads with ${instCtxMap[instB.dom]}.`
+      );
+    }
   }
   if (!parts2.length) {
     parts2.push(
       context === "professional"
-        ? `Use the cross-reference explorer below to test how communication style, standards, and pace hold up under real deadlines.`
+        ? `Use the cross-reference explorer below to test how decision speed, standards, and stress tells hold up under real deadlines.`
         : context === "platonic"
-          ? `Use the cross-reference explorer below to see where humor comes easily and where honest translation protects long-term loyalty.`
-          : `Use the cross-reference explorer below to inspect how affection, everyday habits, and stress responses interact.`
+          ? `Use the cross-reference explorer below to see where humor comes easily and where candid translation protects long-term loyalty.`
+          : `Use the cross-reference explorer below to inspect how affection, everyday habits, and repair interact.`
     );
   }
   overview.push(parts2.join(" "));
 
-  // Three Core Takeaway Bento Cards
-  const takeaways = [
-    {
+  // Three Core Takeaway Bento Cards (distinct title, badge, and body per lens)
+  let card1;
+  let card2;
+  if (context === "professional") {
+    card1 = {
       num: "01",
-      title: "Natural Shorthand",
-      badge: "Where You Click",
+      title: "Decision & Speed",
+      badge: "Alignment",
       body: cogBridge
-        ? plainMindShorthand
+        ? `${plainMindShorthand} Agreeing upfront on what counts as "done" lets both people move quickly without second-guessing.`
         : hasBothSky && topSyn
-          ? `{{PERSON_A}}'s ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].name} connect effortlessly around ${topSyn.tag.toLowerCase()}.`
-          : `Your overlapping strengths make early trust and easy conversation come naturally.`
-    },
-    {
+          ? `{{PERSON_A}}'s ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].name} connect directly around ${topSynTag} when tackling shared deliverables.`
+          : `Clear scope and early decision ownership let your contrasting strengths turn into steady output.`
+    };
+    card2 = {
       num: "02",
-      title: "Key Translation Point",
+      title: "Deadline Friction",
       badge: "Watch Early",
       body: ennA && ennB
         ? (ennA.center === ennB.center
-            ? `Sharing the ${ennA.center.toLowerCase()} center means both of you feel friction around the same stakes, so saying boundaries aloud early prevents quiet stalemate.`
-            : `When stakes climb, {{PERSON_A}}'s ${ennA.center.toLowerCase()}-center urgency can look confusing next to {{PERSON_B}}'s ${ennB.center.toLowerCase()}-center instinct unless both name what they need directly.`)
+            ? `Sharing the ${ennA.center.toLowerCase()} center means both tighten up over the same project stakes, so separating problem critique from personal blame keeps sprints calm.`
+            : `Under crunch time, {{PERSON_A}}'s focus on ${centerCtxMap[ennA.center]} can clash with {{PERSON_B}}'s pull toward ${centerCtxMap[ennB.center]} unless tradeoffs are named plainly.`)
         : cogBridge
           ? plainMindRepair
-          : `Differences in daily pacing look intentional once both people see what the other person is optimizing for.`
-    },
+          : `Pacing differences during busy weeks look deliberate once both collaborators know who owns the call.`
+    };
+  } else if (context === "platonic") {
+    card1 = {
+      num: "01",
+      title: "Banter & Wavelength",
+      badge: "Friendship",
+      body: cogBridge
+        ? `${plainMindShorthand} Unhurried conversations turn small observations into shared running jokes.`
+        : hasBothSky && topSyn
+          ? `{{PERSON_A}}'s ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].name} spark lively conversation around ${topSynTag}.`
+          : `Easy candor and complementary perspectives keep time together relaxed and authentic.`
+    };
+    card2 = {
+      num: "02",
+      title: "Honest Boundaries",
+      badge: "Watch Early",
+      body: ennA && ennB
+        ? (ennA.center === ennB.center
+            ? `Sharing the ${ennA.center.toLowerCase()} center means both feel sensitive to the same slights, so plain check-ins keep minor misunderstandings from lingering.`
+            : `When stress spikes, {{PERSON_A}} reacts around ${centerCtxMap[ennA.center]} while {{PERSON_B}} tracks ${centerCtxMap[ennB.center]}, so naming what you need avoids quiet drift.`)
+        : cogBridge
+          ? plainMindRepair
+          : `Social energy rises and dips on different cycles; giving each other low-pressure breathing room keeps loyalty steady.`
+    };
+  } else {
+    card1 = {
+      num: "01",
+      title: "Chemistry & Pull",
+      badge: "Attraction",
+      body: hasBothSky && topSyn
+        ? `{{PERSON_A}}'s ${profileA.items[topSyn.aNode].name} and {{PERSON_B}}'s ${profileB.items[topSyn.bNode].name} spark immediate attraction around ${topSynTag}.`
+        : cogBridge
+          ? `${plainMindShorthand} Shared curiosity keeps affection lively well past the early months.`
+          : `Your contrasting warmth and emotional styles create steady curiosity and magnetic pull.`
+    };
+    card2 = {
+      num: "02",
+      title: "Friction & Repair",
+      badge: "When Tense",
+      body: ennA && ennB
+        ? (ennA.center === ennB.center
+            ? `Sharing the ${ennA.center.toLowerCase()} center means both guard the same tender spots, so speaking expectations aloud early prevents quiet stalemates at home.`
+            : `When hurt or tired, {{PERSON_A}} protects ${centerCtxMap[ennA.center]} while {{PERSON_B}} looks for ${centerCtxMap[ennB.center]}; naming that gap speeds up repair.`)
+        : cogBridge
+          ? plainMindRepair
+          : `Differences in evening pacing feel caring once both people know how the other winds down.`
+    };
+  }
+
+  const takeaways = [
+    card1,
+    card2,
     {
       num: "03",
-      title: context === "professional" ? "Teamwork Habit" : context === "platonic" ? "Friendship Rhythm" : "Everyday Care Habit",
+      title: context === "professional" ? "Division of Ownership" : context === "platonic" ? "Hangout Rhythm" : "Home & Care Habit",
       badge: contextMeta.label,
       body: buildRelationshipPlaybook(context, { ennA, ennB, instA, instB, cogBridge })
     }
   ];
 
-  // Drive comparison card
+  // Drive comparison card (distinct framing per lens)
   const driveSection = ennA && ennB
     ? {
         headline: `${profileA.ennWing || `Type ${ennA.num}`} & ${profileB.ennWing || `Type ${ennB.num}`}`,
         sharedCenter: ennA.center === ennB.center,
         paragraphs: [
-          `{{PERSON_A}} protects ${lcFirst(ennA.coreDrive).replace(/\.$/, "")}, whereas {{PERSON_B}} focuses on ${lcFirst(ennB.coreDrive).replace(/\.$/, "")}.`,
           context === "professional"
-            ? `In shared work, ${ennA.stressShift.charAt(0).toLowerCase() + ennA.stressShift.slice(1)} Meanwhile, for {{PERSON_B}}, ${lcFirst(ennB.stressShift)}`
-            : `Under pressure, watch the two reflex gears: ${lcFirst(ennA.stressShift)} For {{PERSON_B}}, ${lcFirst(ennB.stressShift)}`
+            ? `On shared deliverables, {{PERSON_A}} defends ${lcFirst(ennA.coreDrive).replace(/\.$/, "")}, while {{PERSON_B}} anchors on ${lcFirst(ennB.coreDrive).replace(/\.$/, "")}.`
+            : context === "platonic"
+              ? `In friendship, {{PERSON_A}} lights up around ${lcFirst(ennA.coreDrive).replace(/\.$/, "")}, whereas {{PERSON_B}} leans into ${lcFirst(ennB.coreDrive).replace(/\.$/, "")}.`
+              : `In closeness, {{PERSON_A}} protects ${lcFirst(ennA.coreDrive).replace(/\.$/, "")}, whereas {{PERSON_B}} focuses on ${lcFirst(ennB.coreDrive).replace(/\.$/, "")}.`,
+          context === "professional"
+            ? `Under deadline load, watch the two reflex gears: ${lcFirst(ennA.stressShift)} Meanwhile, for {{PERSON_B}}, ${lcFirst(ennB.stressShift)}`
+            : context === "platonic"
+              ? `During stressful stretches, notice both patterns without taking them personally: ${lcFirst(ennA.stressShift)} For {{PERSON_B}}, ${lcFirst(ennB.stressShift)}`
+              : `During heated moments at home, watch the two reflex gears: ${lcFirst(ennA.stressShift)} For {{PERSON_B}}, ${lcFirst(ennB.stressShift)}`
         ]
       }
     : null;
 
-  // Instincts comparison card
+  // Instincts comparison card (zero "partners" leakage in Platonic or Professional)
   const instinctSection = instA && instB
     ? {
         headline: `${profileA.instinct} & ${profileB.instinct}`,
@@ -760,11 +954,23 @@ export function buildRelationshipMultisystem(profileA, profileB, rawContext = "r
         sharedBlind: instA.blind === instB.blind ? instA.blind : "",
         paragraphs: [
           instA.dom === instB.dom
-            ? `Both partners lead with ${INSTINCT_DRIVE_META[instA.dom].shortName.toLowerCase()}, putting immediate attention toward ${PLAIN_INSTINCT_PHRASE[instA.dom]}.`
-            : `{{PERSON_A}} automatically prioritizes ${PLAIN_INSTINCT_PHRASE[instA.dom]}, while {{PERSON_B}} reaches first for ${PLAIN_INSTINCT_PHRASE[instB.dom]}, giving you built-in coverage across separate bases.`,
+            ? (context === "professional"
+                ? `On shared projects, both {{PERSON_A}} and {{PERSON_B}} lead with ${INSTINCT_DRIVE_META[instA.dom].shortName.toLowerCase()}, putting first attention on ${instCtxMap[instA.dom]}.`
+                : context === "platonic"
+                  ? `As friends, both {{PERSON_A}} and {{PERSON_B}} lead with ${INSTINCT_DRIVE_META[instA.dom].shortName.toLowerCase()}, tuning naturally into ${instCtxMap[instA.dom]}.`
+                  : `In romantic life, both {{PERSON_A}} and {{PERSON_B}} lead with ${INSTINCT_DRIVE_META[instA.dom].shortName.toLowerCase()}, putting immediate care toward ${instCtxMap[instA.dom]}.`)
+            : (context === "professional"
+                ? `At work, {{PERSON_A}} tracks ${instCtxMap[instA.dom]} first while {{PERSON_B}} drives ${instCtxMap[instB.dom]}, giving the collaboration broad practical reach.`
+                : context === "platonic"
+                  ? `In friendship, {{PERSON_A}} reaches first for ${instCtxMap[instA.dom]} while {{PERSON_B}} favors ${instCtxMap[instB.dom]}, keeping shared plans varied.`
+                  : `In daily life, {{PERSON_A}} prioritizes ${instCtxMap[instA.dom]} while {{PERSON_B}} reaches first for ${instCtxMap[instB.dom]}, covering different bases at home.`),
           instA.blind === instB.blind
-            ? `Shared blind spot to calendar intentionally: ${lcFirst(INSTINCT_DRIVE_META[instA.blind].blindTell)}`
-            : `Where {{PERSON_A}} tunes out ${INSTINCT_DRIVE_META[instA.blind].shortName.toLowerCase()}, {{PERSON_B}} naturally keeps tabs on it, balancing everyday life when appreciated instead of overlooked.`
+            ? (context === "professional"
+                ? `Shared team blind spot to schedule deliberately: ${lcFirst(INSTINCT_DRIVE_META[instA.blind].blindTell)}`
+                : `Shared blind spot to calendar intentionally: ${lcFirst(INSTINCT_DRIVE_META[instA.blind].blindTell)}`)
+            : (context === "professional"
+                ? `Where {{PERSON_A}} skips past ${INSTINCT_DRIVE_META[instA.blind].shortName.toLowerCase()}, {{PERSON_B}} naturally keeps tabs on it, strengthening the team when roles are explicit.`
+                : `Where {{PERSON_A}} tunes out ${INSTINCT_DRIVE_META[instA.blind].shortName.toLowerCase()}, {{PERSON_B}} naturally notices it, balancing ordinary weeks when appreciated.`)
         ]
       }
     : null;
@@ -786,20 +992,32 @@ export function buildRelationshipMultisystem(profileA, profileB, rawContext = "r
 function buildRelationshipPlaybook(context, { ennA, ennB, instA, instB }) {
   if (context === "professional") {
     if (instA && instB && instA.dom !== instB.dom) {
-      return `Split roles clearly along natural energy: let {{PERSON_A}} anchor ${PLAIN_INSTINCT_PHRASE[instA.dom]} and let {{PERSON_B}} drive ${PLAIN_INSTINCT_PHRASE[instB.dom]}, syncing on a brief weekly checkpoint.`;
+      return `Split ownership cleanly by natural focus: let {{PERSON_A}} anchor ${INSTINCT_BY_CONTEXT.professional[instA.dom]} and let {{PERSON_B}} drive ${INSTINCT_BY_CONTEXT.professional[instB.dom]}, syncing on a brief weekly checkpoint.`;
     }
-    return `Separate open idea sessions from execution meetings so neither person feels cut short during brainstorming or stalled when it is time to ship.`;
+    return `Separate open discovery sessions from execution reviews so neither collaborator feels cut short during exploration or stalled when shipping.`;
   }
   if (context === "platonic") {
     if (instA && instB && instA.blind === instB.blind) {
-      return `Plan low-effort traditions explicitly: because both overlook ${INSTINCT_DRIVE_META[instA.blind].shortName.toLowerCase()} during busy months, keeping a standing hang on the calendar keeps the friendship warm.`;
+      return `Keep simple traditions on the calendar: because both overlook ${INSTINCT_DRIVE_META[instA.blind].shortName.toLowerCase()} during busy seasons, a standing low-key hangout keeps the friendship close.`;
     }
-    return `Keep direct humor alive while remembering that the two of you recharge differently after big weeks; effortless hangouts beat forced small talk.`;
+    return `Keep direct humor alive while respecting how differently each person recharges after heavy weeks; relaxed hangs beat forced small talk.`;
   }
   if (ennA && ennB && (ennA.num === 8 || ennB.num === 8 || ennA.num === 5 || ennB.num === 5)) {
-    return `State whether a conversation needs problem-solving or simple company upfront, and protect guilt-free solo decompression time alongside unhurried shared evenings.`;
+    return `Say upfront whether a talk needs problem-solving or quiet closeness, and protect guilt-free solo decompression alongside unhurried evenings together.`;
   }
-  return `Check in plainly on how the week feels before friction builds silently; consistent small gestures carry twice the weight of dramatic fixes.`;
+  return `Check in plainly on how the week feels before silent tension piles up; consistent small gestures of care outweigh dramatic fixes.`;
+}
+
+function adaptTraitForContext(trait, context) {
+  if (!trait || trait.key !== "sky:venus" || context === "romantic") return trait;
+  const roleWord = context === "professional"
+    ? "aesthetic judgment and rapport"
+    : "shared taste and diplomacy";
+  return {
+    ...trait,
+    roleWord,
+    plainSummary: String(trait.plainSummary || "").replace(/affection & taste/gi, roleWord)
+  };
 }
 
 export function computeCrossPersonPairReading(profileA, profileB, rawKeyA, rawKeyB, rawContext = "romantic") {
@@ -807,65 +1025,211 @@ export function computeCrossPersonPairReading(profileA, profileB, rawKeyA, rawKe
   const contextMeta = RELATIONSHIP_CONTEXTS[context];
   const traitsA = listProfileActiveTraits(profileA);
   const traitsB = listProfileActiveTraits(profileB);
-  const tA = traitsA.find(t => t.key === rawKeyA) || traitsA[0];
-  const tB = traitsB.find(t => t.key === rawKeyB) || traitsB[0];
+  const tA = adaptTraitForContext(traitsA.find(t => t.key === rawKeyA) || traitsA[0], context);
+  const tB = adaptTraitForContext(traitsB.find(t => t.key === rawKeyB) || traitsB[0], context);
   if (!tA || !tB) return null;
 
   const paras = [];
   let badge = `${tA.group} x ${tB.group}`;
+  const sameRole = tA.roleWord === tB.roleWord;
+  const samePill = tA.shortPill === tB.shortPill;
+  const isStressA = Boolean(tA.isStress);
+  const isStressB = Boolean(tB.isStress);
+  const instCtxMap = INSTINCT_BY_CONTEXT[context];
+  const ctxPrefix = context === "professional"
+    ? "On shared work,"
+    : context === "platonic"
+      ? "In friendship,"
+      : "In romance,";
 
   // Case 1: Sky x Sky (exact degree aspect geometry!)
   if (tA.key.startsWith("sky:") && tB.key.startsWith("sky:") && Number.isFinite(tA.lon) && Number.isFinite(tB.lon)) {
     const asp = getAspectFlavorPlain(tA.lon, tB.lon);
     badge = asp ? `Sky ${asp.name}` : "Distinct Sky Rhythms";
     paras.push(
-      `{{PERSON_A}}'s ${tA.shortPill} meets {{PERSON_B}}'s ${tB.shortPill}. ${tA.plainSummary} ${tB.plainSummary}`
+      samePill
+        ? `{{PERSON_A}} and {{PERSON_B}} share ${tA.shortPill}. ${tA.plainSummary}${tB.plainSummary !== tA.plainSummary ? ` ${tB.plainSummary}` : ""}`
+        : `{{PERSON_A}}'s ${tA.shortPill} meets {{PERSON_B}}'s ${tB.shortPill}. ${tA.plainSummary} ${tB.plainSummary}`
     );
-    paras.push(
-      asp
-        ? `Across both charts, these placements ${asp.plain}. In a ${contextMeta.label.toLowerCase()} bond, {{PERSON_A}}'s ${tA.roleWord} directly wakes up {{PERSON_B}}'s ${tB.roleWord}.`
-        : `Positioned outside tight geometric alignment, {{PERSON_A}}'s ${tA.roleWord} and {{PERSON_B}}'s ${tB.roleWord} give each person room to operate on independent tracks.`
-    );
+    if (asp) {
+      if (context === "professional") {
+        paras.push(
+          sameRole
+            ? `Across both charts, these placements ${asp.plain}. On projects, both people bring immediate mutual focus around ${tA.roleWord}, making shared standards easy to define.`
+            : `Across both charts, these placements ${asp.plain}. At work, {{PERSON_A}}'s ${tA.roleWord} engages {{PERSON_B}}'s ${tB.roleWord} directly when solving problems together.`
+        );
+      } else if (context === "platonic") {
+        paras.push(
+          sameRole
+            ? `Across both charts, these placements ${asp.plain}. As friends, both people share an instinctive pulse around ${tA.roleWord}.`
+            : `Across both charts, these placements ${asp.plain}. In conversation, {{PERSON_A}}'s ${tA.roleWord} sparks lively exchange with {{PERSON_B}}'s ${tB.roleWord}.`
+        );
+      } else {
+        paras.push(
+          sameRole
+            ? `Across both charts, these placements ${asp.plain}. In closeness, both feel immediate recognition around ${tA.roleWord}.`
+            : `Across both charts, these placements ${asp.plain}. In romance, {{PERSON_A}}'s ${tA.roleWord} wakes up {{PERSON_B}}'s ${tB.roleWord} right away.`
+        );
+      }
+    } else {
+      paras.push(
+        sameRole
+          ? `Positioned outside tight alignment, ${ctxPrefix.toLowerCase()} {{PERSON_A}} and {{PERSON_B}} each handle ${tA.roleWord} at an independent tempo.`
+          : `Positioned outside tight geometric alignment, ${ctxPrefix.toLowerCase()} {{PERSON_A}}'s ${tA.roleWord} and {{PERSON_B}}'s ${tB.roleWord} give each person room to operate independently.`
+      );
+    }
+  } else if (tA.fnCode && tB.fnCode && (isStressA || isStressB)) {
+    // Case 2a/2b: Pressure Tell x Pressure Tell or Steady Habit x Pressure Tell (checked before fnCode equality!)
+    if (isStressA && isStressB) {
+      const sameStressFn = tA.fnCode === tB.fnCode;
+      badge = sameStressFn ? "Shared Pressure Tell" : "Different Stress Tells";
+      paras.push(
+        sameStressFn
+          ? `Under overload, both {{PERSON_A}} and {{PERSON_B}} run into ${tA.roleWord}: ${lcFirst(FUNCTION_META[tA.fnCode].underStress)}`
+          : `Under overload, {{PERSON_A}}'s blind spot centers on ${tA.roleWord} (${lcFirst(FUNCTION_META[tA.fnCode].underStress).replace(/\.$/, "")}), while {{PERSON_B}}'s shows up around ${tB.roleWord} (${lcFirst(FUNCTION_META[tB.fnCode].underStress).replace(/\.$/, "")}).`
+      );
+      paras.push(
+        sameStressFn
+          ? `${ctxPrefix} strain hits the exact same spot, so pause high-stakes debates until both people step back for air. ${STRESS_DEESCALATION[tA.fnCode]}`
+          : `${ctxPrefix} keeping those two pressure tells separate stops ordinary fatigue from turning into blame. ${STRESS_DEESCALATION[tA.fnCode]} On {{PERSON_B}}'s side, ${lcFirst(STRESS_DEESCALATION[tB.fnCode])}`
+      );
+    } else {
+      const stressSide = isStressA ? tA : tB;
+      const steadySide = isStressA ? tB : tA;
+      const stressPerson = isStressA ? "{{PERSON_A}}" : "{{PERSON_B}}";
+      const steadyPerson = isStressA ? "{{PERSON_B}}" : "{{PERSON_A}}";
+      const sameFn = stressSide.fnCode === steadySide.fnCode;
+      badge = sameFn ? "Strength Meets Stress Blind Spot" : "Lead Habit Meets Pressure Tell";
+      paras.push(
+        sameFn
+          ? `${steadyPerson} relies steadily on ${PLAIN_FN_PHRASE[steadySide.fnCode]}, whereas that exact area becomes ${stressPerson}'s pressure blind spot: ${lcFirst(FUNCTION_META[stressSide.fnCode].underStress)}`
+          : `${steadyPerson} uses ${PLAIN_FN_PHRASE[steadySide.fnCode]} comfortably, while under heavy load ${stressPerson} hits ${stressSide.roleWord}: ${lcFirst(FUNCTION_META[stressSide.fnCode].underStress)}`
+      );
+      paras.push(
+        sameFn
+          ? `${ctxPrefix} ${steadyPerson} helps most by skipping quick lectures on what feels effortless to them. ${STRESS_DEESCALATION[stressSide.fnCode]}`
+          : `${ctxPrefix} spotting ${stressPerson}'s stress signal early keeps ${steadyPerson} from misreading exhaustion as indifference. ${STRESS_DEESCALATION[stressSide.fnCode]}`
+      );
+    }
   } else if (tA.fnCode && tB.fnCode) {
-    // Case 2: MBTI x MBTI
+    // Case 2c: MBTI Lead/Aux x MBTI Lead/Aux
     badge = tA.fnCode === tB.fnCode ? "Exact Shared Habit" : "Mind Cross-Reference";
     paras.push(
-      `{{PERSON_A}} brings ${FUNCTION_META[tA.fnCode].shortTag.toLowerCase()} (${PLAIN_FN_PHRASE[tA.fnCode]}), meeting {{PERSON_B}}'s habit of ${PLAIN_FN_PHRASE[tB.fnCode]}.`
-    );
-    paras.push(
       tA.fnCode === tB.fnCode
-        ? `Because both people reach for the same mental tool here, discussions skip long preambles and settle on shared standards quickly.`
-        : `Comparing these two habits in a ${contextMeta.label.toLowerCase()} setting clarifies why one person zooms in on ${tA.roleWord} while the other prioritizes ${tB.roleWord}.`
+        ? `Both {{PERSON_A}} and {{PERSON_B}} naturally rely on ${FUNCTION_META[tA.fnCode].shortTag.toLowerCase()} (${PLAIN_FN_PHRASE[tA.fnCode]}).`
+        : `{{PERSON_A}} brings ${FUNCTION_META[tA.fnCode].shortTag.toLowerCase()} (${PLAIN_FN_PHRASE[tA.fnCode]}), meeting {{PERSON_B}}'s habit of ${PLAIN_FN_PHRASE[tB.fnCode]}.`
     );
+    if (tA.fnCode === tB.fnCode || sameRole) {
+      paras.push(
+        context === "professional"
+          ? `Because both default to ${tA.roleWord}, project reviews skip long translation and align on criteria quickly.`
+          : context === "platonic"
+            ? `Because both share ${tA.roleWord}, conversations pick up mid-thought without needing extra explanation.`
+            : `Because both reach for ${tA.roleWord} here, everyday talks move straight to mutual understanding.`
+      );
+    } else {
+      paras.push(
+        context === "professional"
+          ? `In working sessions, this explains why {{PERSON_A}} pushes ${tA.roleWord} while {{PERSON_B}} checks ${tB.roleWord} before signing off.`
+          : context === "platonic"
+            ? `In conversation, noticing that {{PERSON_A}} leans on ${tA.roleWord} while {{PERSON_B}} tracks ${tB.roleWord} turns differences into great banter.`
+            : `In close conversations, seeing that {{PERSON_A}} leans on ${tA.roleWord} while {{PERSON_B}} prioritizes ${tB.roleWord} prevents talking past each other.`
+      );
+    }
   } else if (tA.ennCore && tB.ennCore) {
     // Case 3: Enneagram x Enneagram
     const cA = ENNEAGRAM_CORES[tA.ennCore];
     const cB = ENNEAGRAM_CORES[tB.ennCore];
-    badge = cA.center === cB.center ? `Shared ${cA.center} Center` : `${cA.center} x ${cB.center}`;
+    const sameCore = tA.ennCore === tB.ennCore;
+    badge = sameCore ? `Shared Type ${tA.ennCore}` : (cA.center === cB.center ? `Shared ${cA.center} Center` : `${cA.center} x ${cB.center}`);
     paras.push(
-      `{{PERSON_A}} moves from ${cA.center.toLowerCase()}-center motivation (${lcFirst(cA.coreDrive).replace(/\.$/, "")}), while {{PERSON_B}} anchors on ${cB.center.toLowerCase()}-center priorities (${lcFirst(cB.coreDrive).replace(/\.$/, "")}).`
+      sameCore
+        ? `Both {{PERSON_A}} and {{PERSON_B}} share ${tA.shortPill} motivation in the ${cA.center.toLowerCase()} center, protecting ${tA.roleWord} (${lcFirst(cA.coreDrive).replace(/\.$/, "")}).`
+        : `{{PERSON_A}} moves from ${cA.center.toLowerCase()}-center motivation around ${tA.roleWord} (${lcFirst(cA.coreDrive).replace(/\.$/, "")}), while {{PERSON_B}} anchors on ${cB.center.toLowerCase()}-center focus around ${tB.roleWord} (${lcFirst(cB.coreDrive).replace(/\.$/, "")}).`
     );
     paras.push(
       cA.center === cB.center
-        ? `Both carry an intuitive understanding of why these stakes feel non-negotiable, turning ${contextMeta.label.toLowerCase()} trust into solid common ground once expectations stay spoken.`
-        : `Translating across ${cA.center.toLowerCase()} and ${cB.center.toLowerCase()} priorities helps both avoid misreading protective instincts as indifference.`
+        ? `${ctxPrefix} both carry an intuitive feel for why these stakes matter, turning spoken expectations into solid trust.`
+        : `${ctxPrefix} translating across ${cA.center.toLowerCase()} and ${cB.center.toLowerCase()} priorities prevents misreading protective habits as lack of care.`
+    );
+  } else if (tA.stackOrder && tB.stackOrder) {
+    // Case 4: Instinct x Instinct
+    const sameStack = tA.instCode === tB.instCode;
+    const sameDom = tA.stackOrder.dom === tB.stackOrder.dom;
+    badge = sameStack ? "Shared Everyday Stack" : (sameDom ? "Shared Lead Drive" : "Everyday Rhythm Contrast");
+    paras.push(
+      sameStack
+        ? `Both {{PERSON_A}} and {{PERSON_B}} share the ${tA.shortPill.toLowerCase()} focus, putting ${instCtxMap[tA.stackOrder.dom]} ahead of ${instCtxMap[tA.stackOrder.aux]}.`
+        : (sameDom
+            ? `Both {{PERSON_A}} and {{PERSON_B}} put ${INSTINCT_DRIVE_META[tA.stackOrder.dom].shortName.toLowerCase()} first, while {{PERSON_A}} turns next to ${INSTINCT_DRIVE_META[tA.stackOrder.aux].shortName.toLowerCase()} and {{PERSON_B}} turns next to ${INSTINCT_DRIVE_META[tB.stackOrder.aux].shortName.toLowerCase()}.`
+            : `${ctxPrefix} {{PERSON_A}} focuses first on ${instCtxMap[tA.stackOrder.dom]}, while {{PERSON_B}} prioritizes ${instCtxMap[tB.stackOrder.dom]} ahead of other demands.`)
+    );
+    paras.push(
+      sameStack
+        ? `${ctxPrefix} shared attention on ${tA.roleWord} makes weekly habits predictable, while leaving ${INSTINCT_DRIVE_META[tA.stackOrder.blind].shortName.toLowerCase()} easy for both to neglect.`
+        : `${ctxPrefix} comparing ${tA.roleWord} alongside ${tB.roleWord} clarifies which tasks run automatically and which need explicit reminders.`
+    );
+  } else if (isStressA || isStressB) {
+    // Case 5a: Cross-System Pair involving a Stress Tell (never frame blind spot as strength; include underStress + de-escalation)
+    const stressSide = isStressA ? tA : tB;
+    const otherSide = isStressA ? tB : tA;
+    const stressPerson = isStressA ? "{{PERSON_A}}" : "{{PERSON_B}}";
+    const otherPerson = isStressA ? "{{PERSON_B}}" : "{{PERSON_A}}";
+    badge = "Pressure Tell Cross-Reference";
+    paras.push(
+      isStressA
+        ? `Pairing {{PERSON_A}}'s ${tA.shortPill} with {{PERSON_B}}'s ${tB.shortPill}: under heavy strain, ${lcFirst(FUNCTION_META[tA.fnCode].underStress)}`
+        : `Pairing {{PERSON_A}}'s ${tA.shortPill} with {{PERSON_B}}'s ${tB.shortPill}: ${tA.plainSummary}`
+    );
+    const secondIntro = isStressB
+      ? `On {{PERSON_B}}'s side under strain, ${lcFirst(FUNCTION_META[tB.fnCode].underStress)}`
+      : `On {{PERSON_B}}'s side, ${lcFirst(tB.plainSummary)}`;
+    paras.push(
+      sameRole
+        ? `${secondIntro} ${ctxPrefix} noticing how both sides converge on ${tA.roleWord} keeps tiredness from steering choices. ${STRESS_DEESCALATION[stressSide.fnCode]}`
+        : `${secondIntro} ${ctxPrefix} seeing how ${otherPerson}'s ${otherSide.roleWord} meets ${stressPerson}'s ${stressSide.roleWord} keeps fatigue from turning into friction. ${STRESS_DEESCALATION[stressSide.fnCode]}`
     );
   } else {
-    // Case 4: Cross-System Pair (e.g. Sky x MBTI, MBTI x Enneagram, Sky x Instincts)
+    // Case 5b: Cross-System Pair
     paras.push(
       `Pairing {{PERSON_A}}'s ${tA.shortPill} with {{PERSON_B}}'s ${tB.shortPill}: ${tA.plainSummary}`
     );
     paras.push(
-      `On {{PERSON_B}}'s side, ${lcFirst(tB.plainSummary)} Across a ${contextMeta.label.toLowerCase()} bond, {{PERSON_A}}'s emphasis on ${tA.roleWord} lands directly alongside {{PERSON_B}}'s ${tB.roleWord}.`
+      sameRole
+        ? `On {{PERSON_B}}'s side, ${lcFirst(tB.plainSummary)} ${ctxPrefix} both traits reinforce ${tA.roleWord} from distinct angles.`
+        : `On {{PERSON_B}}'s side, ${lcFirst(tB.plainSummary)} ${ctxPrefix} {{PERSON_A}}'s emphasis on ${tA.roleWord} meets {{PERSON_B}}'s ${tB.roleWord} directly.`
     );
   }
 
-  const playbook =
-    context === "professional"
-      ? `Work tip: align upfront on what success looks like around ${tA.roleWord} versus ${tB.roleWord} before splitting execution.`
-      : context === "platonic"
-        ? `Friendship tip: notice when ${tA.shortPill} and ${tB.shortPill} look completely different yet care about the same loyalty underneath.`
-        : `Relationship tip: appreciate how ${tA.shortPill} expresses care differently from ${tB.shortPill} without asking either person to fake the other's cadence.`;
+  let playbook;
+  if (isStressA || isStressB) {
+    const primaryStressFn = isStressA ? tA.fnCode : tB.fnCode;
+    if (context === "professional") {
+      playbook = sameRole || samePill
+        ? `Work tip: when deadlines tighten around ${tA.roleWord}, pause status debates for ten minutes. ${STRESS_DEESCALATION[primaryStressFn]}`
+        : `Work tip: separate pressure tells (${tA.roleWord} and ${tB.roleWord}) from real disagreement on project goals. ${STRESS_DEESCALATION[primaryStressFn]}`;
+    } else if (context === "platonic") {
+      playbook = sameRole || samePill
+        ? `Friendship tip: when both run into ${tA.roleWord}, give each other low-pressure space first. ${STRESS_DEESCALATION[primaryStressFn]}`
+        : `Friendship tip: treat ${tA.shortPill} and ${tB.shortPill} as stress signals, not personal slights. ${STRESS_DEESCALATION[primaryStressFn]}`;
+    } else {
+      playbook = sameRole || samePill
+        ? `Romantic tip: name ${tA.roleWord} aloud early so exhaustion does not harden into distance. ${STRESS_DEESCALATION[primaryStressFn]}`
+        : `Romantic tip: recognize ${tA.shortPill} and ${tB.shortPill} as signs of strain before turning them into blame. ${STRESS_DEESCALATION[primaryStressFn]}`;
+    }
+  } else if (context === "professional") {
+    playbook = sameRole
+      ? `Work tip: because both share focus on ${tA.roleWord}, decide early who owns the final call and who handles follow-through.`
+      : `Work tip: align upfront on what success looks like around ${tA.roleWord} compared with ${tB.roleWord} before splitting execution.`;
+  } else if (context === "platonic") {
+    playbook = samePill
+      ? `Friendship tip: sharing ${tA.shortPill} gives quick banter, while leaving room for differences outside that overlap.`
+      : `Friendship tip: enjoy how ${tA.shortPill} and ${tB.shortPill} move at different tempos while keeping check-ins honest.`;
+  } else {
+    playbook = samePill
+      ? `Romantic tip: sharing ${tA.shortPill} feels intuitive quickly, though keeping daily expectations spoken protects closeness.`
+      : `Romantic tip: appreciate how ${tA.shortPill} shows care differently from ${tB.shortPill} without asking either person to fake the other's rhythm.`;
+  }
 
   return {
     leftTrait: tA,

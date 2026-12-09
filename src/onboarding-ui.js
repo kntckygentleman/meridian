@@ -7,6 +7,7 @@ import {
   ENNEAGRAM_WING_SCENARIOS,
   INSTINCT_SCENARIOS,
   MBTI_SCENARIOS,
+  buildEnneagramTiebreakerQuestion,
   scoreEnneagramCore,
   scoreEnneagramWing,
   scoreInstinctAssessment,
@@ -93,18 +94,29 @@ export function startOnboardingFlow({
   subMode = "choose",
   fromExisting = false,
   forceMode = null,
-  returnView = "almanac"
+  returnView = "almanac",
+  seedDraftA = null,
+  seedDraftB = null,
+  seedProvB = null,
+  editingPersonId = null,
+  seedRelationshipContext = null
 } = {}) {
   const ob = state.onboarding;
   ob.step = normalizeObStep(step);
   ob.slot = slot;
-  ob.subMode = subMode;
   ob.mode = forceMode || (state.mode === "couple" ? "couple" : "solo");
-  ob.relationshipContext = normalizeRelationshipContext(state.relationshipContext);
+  if (ob.mode === "couple" && ob.slot === "b" && ob.step === "lens") {
+    ob.step = "mbti";
+  }
+  const isPersonBAssess = ob.mode === "couple" && ob.slot === "b" && (ob.step === "mbti" || ob.step === "enneagram" || ob.step === "instinct");
+  ob.subMode = isPersonBAssess && subMode === "choose" ? "manual" : subMode;
+  ob.editingPersonId = editingPersonId || null;
+  ob.relationshipContext = normalizeRelationshipContext(seedRelationshipContext || state.relationshipContext);
   ob.error = "";
   ob.showManualTz = false;
   ob.quizCursor = 0;
   ob.quizAnswers = {};
+  ob.tiebreakerQuestion = null;
   ob.wingCursor = 0;
   ob.wingCore = null;
   ob.wingAnswers = {};
@@ -113,20 +125,35 @@ export function startOnboardingFlow({
   ob.returnView = returnView;
   _obShowAdvancedGeo = false;
 
-  if (fromExisting && state.inputA) {
-    ob.draftA = cloneObj(state.inputA);
-    ob.draftB = state.inputB ? cloneObj(state.inputB) : createEmptyInputDraft();
+  if (seedDraftA) {
+    ob.draftA = cloneObj(seedDraftA);
     ob.provA = cloneObj(state.provenanceA || createEmptyProvenance());
-    ob.provB = cloneObj(state.provenanceB || createEmptyProvenance());
-    if (ob.draftA.enneagram || ob.draftA.ennCore) ob.selectedManualCore = ob.draftA.ennCore;
+  } else if (fromExisting && state.inputA) {
+    ob.draftA = cloneObj(state.inputA);
+    ob.provA = cloneObj(state.provenanceA || createEmptyProvenance());
   } else if (!ob.draftA || ob.step === "welcome") {
     ob.draftA = createEmptyInputDraft();
-    ob.draftB = createEmptyInputDraft();
     ob.provA = createEmptyProvenance();
+  }
+
+  if (seedDraftB) {
+    ob.draftB = cloneObj(seedDraftB);
+    ob.provB = cloneObj(seedProvB || state.provenanceB || createEmptyProvenance());
+  } else if (ob.mode === "couple" && ob.slot === "b" && !ob.editingPersonId) {
+    ob.draftB = createEmptyInputDraft();
+    ob.provB = createEmptyProvenance();
+  } else if (fromExisting && state.inputB) {
+    ob.draftB = cloneObj(state.inputB);
+    ob.provB = cloneObj(state.provenanceB || createEmptyProvenance());
+  } else if (!ob.draftB || ob.step === "welcome") {
+    ob.draftB = createEmptyInputDraft();
     ob.provB = createEmptyProvenance();
   }
 
   const activeDraft = getObDraft();
+  if (ob.mode === "couple" && ob.slot === "b" && ob.draftB) {
+    ob.draftB.houseSystem = ob.draftA?.houseSystem || state.inputA?.houseSystem || ob.draftB.houseSystem || "placidus";
+  }
   if (activeDraft?.ennCore) ob.selectedManualCore = activeDraft.ennCore;
 
   state.viewMode = "onboarding";
@@ -154,22 +181,28 @@ const OB_STEP_ORDER = {
 };
 
 function getObFlowSequence(ob, d) {
-  const seq = ob.mode === "couple" && ob.slot === "b" ? ["rel_context", "name", "birth_date"] : ["name", "birth_date"];
+  const isB = ob.mode === "couple" && ob.slot === "b";
+  const seq = isB ? ["rel_context", "name", "birth_date"] : ["name", "birth_date"];
   if (!d?.birthSkipped) {
     seq.push("birth_time");
     if (!d?.timeUnknown) seq.push("birth_city");
-    seq.push("lens");
+    if (!isB) seq.push("lens");
   }
-  seq.push("mbti", "enneagram", "instinct", "summary");
+  seq.push("mbti", "enneagram", "instinct");
+  if (!isB) seq.push("summary");
   return seq;
 }
 
-function getNextStepAfter(step, draft) {
+function getNextStepAfter(step, draft, ob = state.onboarding) {
+  const isB = ob?.mode === "couple" && ob?.slot === "b";
   if (step === "rel_context") return "name";
   if (step === "name") return "birth_date";
   if (step === "birth_date") return draft.birthSkipped ? "mbti" : "birth_time";
-  if (step === "birth_time") return draft.timeUnknown ? "lens" : "birth_city";
-  if (step === "birth_city") return "lens";
+  if (step === "birth_time") {
+    if (draft.timeUnknown) return isB ? "mbti" : "lens";
+    return "birth_city";
+  }
+  if (step === "birth_city") return isB ? "mbti" : "lens";
   if (step === "lens") return "mbti";
   if (step === "mbti") return "enneagram";
   if (step === "enneagram") return "instinct";
@@ -177,13 +210,18 @@ function getNextStepAfter(step, draft) {
 }
 
 function getPrevStepBefore(step, ob, d) {
+  const isB = ob.mode === "couple" && ob.slot === "b";
   if (step === "rel_context") return state.profileA ? "__exit__" : "summary";
-  if (step === "name") return ob.mode === "couple" && ob.slot === "b" ? "rel_context" : "welcome";
+  if (step === "name") return isB ? "rel_context" : "welcome";
   if (step === "birth_date") return "name";
   if (step === "birth_time") return "birth_date";
   if (step === "birth_city") return "birth_time";
   if (step === "lens") return d.timeUnknown ? "birth_time" : "birth_city";
-  if (step === "mbti") return d.birthSkipped ? "birth_date" : "lens";
+  if (step === "mbti") {
+    if (d.birthSkipped) return "birth_date";
+    if (isB) return d.timeUnknown ? "birth_time" : "birth_city";
+    return "lens";
+  }
   if (step === "enneagram") return "mbti";
   if (step === "instinct") return "enneagram";
   if (step === "summary") return "instinct";
@@ -706,6 +744,11 @@ function renderBirthTimeStep() {
           <button type="button" data-onboard-action="birth-time-unknown" class="btn-quiet" style="width:100%;">
             I don't know the exact time
           </button>
+          <p class="subtitle-muted" style="font-size:0.78rem;margin:0;">
+            ${d.timeUnknown
+              ? "Exact birth time is needed for Placidus houses. Unknown time uses Solar Whole-Sign or Magi Geometry."
+              : "Exact birth time is needed for Placidus houses; skipping uses Solar Whole-Sign or Magi Geometry."}
+          </p>
         </div>
 
         <div id="obErrorBanner" class="error-banner ${ob.error ? "" : "hidden"}" role="alert">${escHtml(ob.error)}</div>
@@ -829,6 +872,9 @@ function renderLensStep() {
           <div class="kicker-upper" style="color:var(--accent);">Sky Lens</div>
           <h2 class="editorial-serif ob-question-title">How should Meridian frame this sky?</h2>
           <p class="subtitle-muted">You can switch lenses anytime with one tap right above your chart.</p>
+          ${d.timeUnknown
+            ? `<p class="subtitle-muted" style="font-size:0.82rem;color:var(--accent);">Exact birth time is needed for Placidus houses, so Solar Whole-Sign and Magi Geometry are shown below.</p>`
+            : ""}
         </div>
 
         <div class="stack-sm">
@@ -869,7 +915,7 @@ function getMetaForAssessmentStep(kind) {
       kicker: "Thinking Style",
       title: isB ? `${name}'s Thinking Style` : "How Your Mind Works",
       explainer: SYSTEM_EXPLAINERS.mbti,
-      quizLabel: "8 Quick Everyday Scenarios (~90 sec)",
+      quizLabel: "6 Quick Forced Choices (~60 sec)",
       manualLabel: "Pick From All 16 Types",
       currentVal: d.mbti ? `${d.mbti} (${MBTI_TYPES[d.mbti]?.title || ""})` : ""
     },
@@ -877,16 +923,16 @@ function getMetaForAssessmentStep(kind) {
       kicker: "Core Drive",
       title: isB ? `${name}'s Core Drive` : "What Drives You Under Pressure",
       explainer: SYSTEM_EXPLAINERS.enneagram,
-      quizLabel: "9 Core Scenarios + 2 Wing Checks (~2 min)",
+      quizLabel: "5 Core Checks + 1 Wing (~60 sec)",
       manualLabel: "Pick From Types 1 to 9 + Wing",
       currentVal: d.ennCore ? (d.ennWing || `Type ${d.ennCore}`) : ""
     },
     instinct: {
-      kicker: "Everyday Priorities",
-      title: isB ? `${name}'s Everyday Priorities` : "Where Attention Goes First",
+      kicker: "Instinctual Drives",
+      title: isB ? `${name}'s Instinctual Drives` : "Where Attention Goes First",
       explainer: SYSTEM_EXPLAINERS.instincts,
-      quizLabel: "6 Everyday Priority Scenarios (~1 min)",
-      manualLabel: "Pick Your 2-Priority Stack",
+      quizLabel: "4 Priority Choices (~45 sec)",
+      manualLabel: "Pick Your 2-Drive Stack",
       currentVal: d.instinct ? `${INSTINCT_STACKS[d.instinct]?.label || d.instinct}` : ""
     }
   };
@@ -898,6 +944,11 @@ function renderAssessmentOrPickerStep(kind) {
   const d = getObDraft();
   const prov = getObProv();
   const m = getMetaForAssessmentStep(kind);
+  const isPersonB = ob.mode === "couple" && ob.slot === "b";
+
+  if (isPersonB) {
+    return renderManualPickerView(kind, m, d, prov);
+  }
 
   if (ob.subMode === "choose") {
     return `
@@ -977,12 +1028,18 @@ function getQuizQuestionState(kind, m) {
     if (ob.quizCursor < coreCount) {
       curNum = ob.quizCursor + 1;
       qObj = ENNEAGRAM_CORE_SCENARIOS[ob.quizCursor];
+    } else if (ob.quizCursor === coreCount) {
+      curNum = coreCount + 1;
+      if (!ob.tiebreakerQuestion) {
+        const coreRes = scoreEnneagramCore(ob.quizAnswers);
+        ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(coreRes.rankedCores);
+      }
+      qObj = ob.tiebreakerQuestion;
     } else {
       isWingPhase = true;
-      const wIdx = ob.quizCursor - coreCount;
       const wingQs = ENNEAGRAM_WING_SCENARIOS[ob.wingCore || 5] || [];
-      curNum = coreCount + wIdx + 1;
-      qObj = wingQs[wIdx];
+      curNum = coreCount + 2;
+      qObj = wingQs[0];
     }
   }
   return { qObj, totalSteps, curNum, isWingPhase, m };
@@ -1215,6 +1272,11 @@ function renderAssessmentResultView(kind) {
 
 function renderManualPickerView(kind, m, d) {
   const ob = state.onboarding;
+  const isPersonB = ob.mode === "couple" && ob.slot === "b";
+  const canSavePersonB = isPersonB && hasAtLeastOneActiveMetric(d);
+  const saveNowBtnHtml = canSavePersonB
+    ? `<button type="button" data-onboard-action="save-person-b-home" class="btn-quiet-sm">Save &amp; Return Home</button>`
+    : "";
 
   if (kind === "mbti") {
     return `
@@ -1222,10 +1284,13 @@ function renderManualPickerView(kind, m, d) {
         <div class="onboarding-card onboarding-card-wide stack-md">
           <div class="flex-between divider-bottom">
             <div>
-              <div class="kicker-upper" style="color:var(--air);">Fast Picker \u00B7 Myers-Briggs</div>
-              <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">Choose Thinking Style</h2>
+              <div class="kicker-upper" style="color:var(--air);">${isPersonB ? "Together Setup \u00B7 Myers-Briggs" : "Fast Picker \u00B7 Myers-Briggs"}</div>
+              <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">${isPersonB ? escHtml(m.title) : "Choose Thinking Style"}</h2>
+              ${isPersonB ? `<p class="subtitle-muted" style="font-size:0.82rem;margin-top:3px;">Pick what they shared with you, or skip for now.</p>` : ""}
             </div>
-            <button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-quiet-sm">Take 8 Scenarios Instead</button>
+            ${isPersonB
+              ? saveNowBtnHtml
+              : `<button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-quiet-sm">Take 6 Questions Instead</button>`}
           </div>
 
           <div class="type-grid-4">
@@ -1246,7 +1311,7 @@ function renderManualPickerView(kind, m, d) {
           </div>
 
           <div class="divider-top flex-between">
-            <button type="button" data-onboard-action="back-to-choose" data-kind="mbti" class="btn-quiet-sm">&larr; Back</button>
+            <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="mbti" class="btn-quiet-sm">&larr; Back</button>
             <button type="button" data-onboard-action="skip-metric" data-kind="mbti" class="btn-text-link" style="color:var(--ink-muted);">Skip Myers-Briggs &rarr;</button>
           </div>
         </div>
@@ -1262,10 +1327,13 @@ function renderManualPickerView(kind, m, d) {
         <div class="onboarding-card onboarding-card-wide stack-md">
           <div class="flex-between divider-bottom">
             <div>
-              <div class="kicker-upper" style="color:var(--air);">Fast Picker \u00B7 Enneagram</div>
-              <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">Choose Core Type (1 to 9) &amp; Optional Wing</h2>
+              <div class="kicker-upper" style="color:var(--air);">${isPersonB ? "Together Setup \u00B7 Enneagram" : "Fast Picker \u00B7 Enneagram"}</div>
+              <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">${isPersonB ? `${escHtml(m.title)} (Optional)` : "Choose Core Type (1 to 9) & Optional Wing"}</h2>
+              ${isPersonB ? `<p class="subtitle-muted" style="font-size:0.82rem;margin-top:3px;">Enter what they shared, or skip for now.</p>` : ""}
             </div>
-            <button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-quiet-sm">Take Scenarios Instead</button>
+            ${isPersonB
+              ? saveNowBtnHtml
+              : `<button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-quiet-sm">Take 6 Questions Instead</button>`}
           </div>
 
           <div class="enn-grid-3">
@@ -1304,7 +1372,7 @@ function renderManualPickerView(kind, m, d) {
             : ""}
 
           <div class="divider-top flex-between">
-            <button type="button" data-onboard-action="back-to-choose" data-kind="enneagram" class="btn-quiet-sm">&larr; Back</button>
+            <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="enneagram" class="btn-quiet-sm">&larr; Back</button>
             <div class="flex-wrap-gap">
               <button type="button" data-onboard-action="skip-metric" data-kind="enneagram" class="btn-text-link" style="color:var(--ink-muted);">Skip Enneagram</button>
               ${selCore
@@ -1322,10 +1390,13 @@ function renderManualPickerView(kind, m, d) {
       <div class="onboarding-card stack-md">
         <div class="flex-between divider-bottom">
           <div>
-            <div class="kicker-upper" style="color:var(--air);">Fast Picker \u00B7 Everyday Priorities</div>
-            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">Pick Your 2-Priority Stack</h2>
+            <div class="kicker-upper" style="color:var(--air);">${isPersonB ? "Together Setup \u00B7 Instinctual Drives" : "Fast Picker \u00B7 Instinctual Drives"}</div>
+            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.45rem;">${isPersonB ? `${escHtml(m.title)} (Optional)` : "Pick Your 2-Drive Stack"}</h2>
+            ${isPersonB ? `<p class="subtitle-muted" style="font-size:0.82rem;margin-top:3px;">Pick what they shared, or skip to finish and return Home.</p>` : ""}
           </div>
-          <button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-quiet-sm">Take 6 Scenarios Instead</button>
+          ${isPersonB
+            ? saveNowBtnHtml
+            : `<button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-quiet-sm">Take 4 Questions Instead</button>`}
         </div>
 
         <div class="cards-grid-2">
@@ -1342,9 +1413,13 @@ function renderManualPickerView(kind, m, d) {
           }).join("")}
         </div>
 
+        ${ob.error ? `<div class="error-banner" role="alert">${escHtml(ob.error)}</div>` : ""}
+
         <div class="divider-top flex-between">
-          <button type="button" data-onboard-action="back-to-choose" data-kind="instinct" class="btn-quiet-sm">&larr; Back</button>
-          <button type="button" data-onboard-action="skip-metric" data-kind="instinct" class="btn-text-link" style="color:var(--ink-muted);">Skip Priorities &rarr;</button>
+          <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="instinct" class="btn-quiet-sm">&larr; Back</button>
+          <button type="button" data-onboard-action="skip-metric" data-kind="instinct" class="${isPersonB ? "btn-primary" : "btn-text-link"}" style="${isPersonB ? "" : "color:var(--ink-muted);"}">
+            ${isPersonB ? "Finish &amp; Return Home &rarr;" : "Skip Drives &rarr;"}
+          </button>
         </div>
       </div>
     </div>
@@ -1811,6 +1886,38 @@ function wireOnboardingBirthCityInputs() {
   }
 }
 
+function commitPersonBAndExit(ob) {
+  if (!hasAtLeastOneActiveMetric(ob.draftB)) {
+    ob.error = "Add a birth date or at least one personality layer before saving.";
+    renderOnboardingScreen();
+    return;
+  }
+  ob.error = "";
+  _appActions.commitPersonBAndReturnHome?.({
+    personId: ob.editingPersonId,
+    relationshipContext: ob.relationshipContext,
+    inputA: !state.inputA && hasAtLeastOneActiveMetric(ob.draftA) ? cloneObj(ob.draftA) : null,
+    provenanceA: !state.inputA ? cloneObj(ob.provA) : null,
+    inputB: cloneObj(ob.draftB),
+    provenanceB: cloneObj(ob.provB)
+  });
+}
+
+function advanceOnboardingStep(nextStep, ob) {
+  const isPersonB = ob.mode === "couple" && ob.slot === "b";
+  if (isPersonB && nextStep === "summary") {
+    commitPersonBAndExit(ob);
+    return;
+  }
+  _obDir = "forward";
+  ob.error = "";
+  ob.step = nextStep;
+  ob.subMode = isPersonB && (nextStep === "mbti" || nextStep === "enneagram" || nextStep === "instinct")
+    ? "manual"
+    : "choose";
+  renderOnboardingScreen();
+}
+
 export function setupOnboardingEvents(appActions) {
   _appActions = appActions || {};
 
@@ -1831,7 +1938,6 @@ export function setupOnboardingEvents(appActions) {
     if (act === "set-ob-rel-ctx") {
       const ctx = normalizeRelationshipContext(btn.getAttribute("data-ctx"));
       ob.relationshipContext = ctx;
-      state.relationshipContext = ctx;
       renderOnboardingScreen();
       return;
     }
@@ -1844,7 +1950,6 @@ export function setupOnboardingEvents(appActions) {
     if (act === "pick-rel-context-step") {
       const ctx = normalizeRelationshipContext(btn.getAttribute("data-ctx"));
       ob.relationshipContext = ctx;
-      state.relationshipContext = ctx;
       _obDir = "forward";
       ob.step = "name";
       ob.error = "";
@@ -1882,11 +1987,7 @@ export function setupOnboardingEvents(appActions) {
       syncOnboardingBirthFromDom();
       const d = getObDraft();
       d.birthSkipped = true;
-      ob.error = "";
-      _obDir = "forward";
-      ob.step = "mbti";
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep("mbti", ob);
       return;
     }
     if (act === "next-from-birth-date") {
@@ -1907,10 +2008,16 @@ export function setupOnboardingEvents(appActions) {
     }
     if (act === "birth-time-unknown") {
       const d = getObDraft();
+      const isB = ob.mode === "couple" && ob.slot === "b";
       d.timeUnknown = true;
       d.timeStr = "";
       d.birthSkipped = false;
       ob.error = "";
+      if (isB) {
+        d.houseSystem = ob.draftA?.houseSystem || state.inputA?.houseSystem || "placidus";
+        advanceOnboardingStep("mbti", ob);
+        return;
+      }
       _obDir = "forward";
       ob.step = "lens";
       renderOnboardingScreen();
@@ -1961,6 +2068,11 @@ export function setupOnboardingEvents(appActions) {
       }
       d.birthSkipped = false;
       ob.error = "";
+      if (ob.mode === "couple" && ob.slot === "b") {
+        d.houseSystem = ob.draftA?.houseSystem || state.inputA?.houseSystem || "placidus";
+        advanceOnboardingStep("mbti", ob);
+        return;
+      }
       _obDir = "forward";
       ob.step = "lens";
       renderOnboardingScreen();
@@ -1971,17 +2083,11 @@ export function setupOnboardingEvents(appActions) {
       getObDraft().houseSystem = sys;
       if (ob.draftA && ob.slot === "a") ob.draftA.houseSystem = sys;
       if (ob.draftB && ob.slot === "b") ob.draftB.houseSystem = sys;
-      _obDir = "forward";
-      ob.step = "mbti";
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep("mbti", ob);
       return;
     }
     if (act === "skip-lens-next") {
-      _obDir = "forward";
-      ob.step = "mbti";
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep("mbti", ob);
       return;
     }
     if (act === "skip-metric") {
@@ -2000,10 +2106,12 @@ export function setupOnboardingEvents(appActions) {
         d.instinct = "";
         prov.instinct = "skipped";
       }
-      _obDir = "forward";
-      ob.step = getNextStepAfter(k, d);
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep(getNextStepAfter(k, d), ob);
+      return;
+    }
+    if (act === "save-person-b-home") {
+      syncOnboardingBirthFromDom();
+      commitPersonBAndExit(ob);
       return;
     }
     if (act === "start-quiz") {
@@ -2013,6 +2121,7 @@ export function setupOnboardingEvents(appActions) {
       ob.subMode = "quiz";
       ob.quizCursor = 0;
       ob.quizAnswers = {};
+      ob.tiebreakerQuestion = null;
       ob.wingCore = null;
       ob.wingAnswers = {};
       ob.quizResult = null;
@@ -2069,11 +2178,13 @@ export function setupOnboardingEvents(appActions) {
           renderOnboardingScreen();
         } else if (ob.quizCursor + 1 === coreLen) {
           const coreRes = scoreEnneagramCore(ob.quizAnswers);
-          ob.wingCore = coreRes.topCore.num;
-          ob.quizResult = { ...coreRes, selectedWing: "" };
+          ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(coreRes.rankedCores);
           ob.quizCursor++;
           renderOnboardingScreen();
-        } else if (ob.quizCursor + 1 < coreLen + 2) {
+        } else if (ob.quizCursor + 1 === coreLen + 1) {
+          const coreRes = scoreEnneagramCore(ob.quizAnswers);
+          ob.wingCore = coreRes.topCore.num;
+          ob.quizResult = { ...coreRes, selectedWing: "" };
           ob.quizCursor++;
           renderOnboardingScreen();
         } else {
@@ -2090,6 +2201,10 @@ export function setupOnboardingEvents(appActions) {
       _obDir = "back";
       if (ob.quizCursor > 0) {
         ob.quizCursor--;
+        if (ob.step === "enneagram" && ob.quizCursor < ENNEAGRAM_CORE_SCENARIOS.length) {
+          ob.tiebreakerQuestion = null;
+          delete ob.quizAnswers.e5;
+        }
         renderOnboardingScreen();
       } else {
         ob.subMode = "choose";
@@ -2134,10 +2249,7 @@ export function setupOnboardingEvents(appActions) {
         d.instinct = val;
         prov.instinct = "assessed";
       }
-      _obDir = "forward";
-      ob.step = getNextStepAfter(k, d);
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep(getNextStepAfter(k, d), ob);
       return;
     }
     if (act === "pick-manual-mbti") {
@@ -2146,10 +2258,7 @@ export function setupOnboardingEvents(appActions) {
         const d = getObDraft();
         d.mbti = code;
         getObProv().mbti = "manual";
-        _obDir = "forward";
-        ob.step = getNextStepAfter("mbti", d);
-        ob.subMode = "choose";
-        renderOnboardingScreen();
+        advanceOnboardingStep(getNextStepAfter("mbti", d), ob);
       }
       return;
     }
@@ -2180,10 +2289,7 @@ export function setupOnboardingEvents(appActions) {
       if (ob.selectedManualCore) d.ennCore = ob.selectedManualCore;
       getObProv().enneagram = "manual";
       if (!d.ennWing) getObProv().wing = "skipped";
-      _obDir = "forward";
-      ob.step = getNextStepAfter("enneagram", d);
-      ob.subMode = "choose";
-      renderOnboardingScreen();
+      advanceOnboardingStep(getNextStepAfter("enneagram", d), ob);
       return;
     }
     if (act === "pick-manual-instinct") {
@@ -2192,18 +2298,18 @@ export function setupOnboardingEvents(appActions) {
         const d = getObDraft();
         d.instinct = code;
         getObProv().instinct = "manual";
-        _obDir = "forward";
-        ob.step = getNextStepAfter("instinct", d);
-        ob.subMode = "choose";
-        renderOnboardingScreen();
+        advanceOnboardingStep(getNextStepAfter("instinct", d), ob);
       }
       return;
     }
     if (act === "edit-slot-step") {
       _obDir = "back";
       ob.slot = btn.getAttribute("data-slot") === "b" ? "b" : "a";
-      ob.step = normalizeObStep(btn.getAttribute("data-step") || "name");
-      ob.subMode = "choose";
+      const targetStep = normalizeObStep(btn.getAttribute("data-step") || "name");
+      ob.step = targetStep;
+      ob.subMode = ob.mode === "couple" && ob.slot === "b" && (targetStep === "mbti" || targetStep === "enneagram" || targetStep === "instinct")
+        ? "manual"
+        : "choose";
       ob.error = "";
       renderOnboardingScreen();
       return;
@@ -2212,6 +2318,10 @@ export function setupOnboardingEvents(appActions) {
       _obDir = "forward";
       ob.mode = "couple";
       ob.slot = "b";
+      ob.editingPersonId = null;
+      ob.draftB = createEmptyInputDraft();
+      ob.provB = createEmptyProvenance();
+      ob.selectedManualCore = null;
       ob.step = "rel_context";
       ob.subMode = "choose";
       ob.error = "";
@@ -2226,7 +2336,9 @@ export function setupOnboardingEvents(appActions) {
         inputA: ob.draftA,
         inputB: ob.draftB,
         provenanceA: ob.provA,
-        provenanceB: ob.provB
+        provenanceB: ob.provB,
+        savedPeople: state.savedPeople,
+        activePersonId: state.activePersonId
       });
       const blob = new Blob([json], { type: "application/json" });
       const url = URL.createObjectURL(blob);

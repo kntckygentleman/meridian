@@ -4,25 +4,31 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 
-import { chartSystemCode, decodeShareFragment, encodeShareFragment, interpolateNames } from "../src/api.js";
+import { chartSystemCode, decodeShareFragment, encodeShareFragment, interpolateNames, mergeAiCoupleData } from "../src/api.js";
 import {
+  ENNEAGRAM_CORE_FEAR_PROMPTS,
   ENNEAGRAM_CORE_SCENARIOS,
   ENNEAGRAM_WING_SCENARIOS,
   INSTINCT_SCENARIOS,
   MBTI_SCENARIOS,
+  buildEnneagramTiebreakerQuestion,
   scoreEnneagramCore,
   scoreEnneagramWing,
   scoreInstinctAssessment,
   scoreMbtiAssessment
 } from "../src/assessments.js";
 import {
+  buildRelationshipMultisystem,
   computeCrossPersonPairReading,
   computeSelfLayerCrossRef,
+  getRelationshipPresetPairs,
   listProfileActiveTraits
 } from "../src/multisystem.js";
 import {
   parsePassportBackup,
-  serializePassportBackup
+  removeSavedPerson,
+  serializePassportBackup,
+  upsertSavedPerson
 } from "../src/passport.js";
 import {
   EARTH_META,
@@ -479,26 +485,38 @@ test("Voice-Guard, Anti-Tabloid-Magi, Per-Field Sanitizer, & 5-Word Stem Diversi
       const trA = computePersonalTransits(Astronomy, new Date("2026-12-03T19:00:00Z"), pA, chironTable);
       const trB = computePersonalTransits(Astronomy, new Date("2026-12-03T19:00:00Z"), pB, chironTable);
       hydrateTransitReadings(trA, pA, trB, pB);
+      assert.equal(validateProse(trA.dailyHeadline, { mode: "reading" }).ok, true);
+      assert.equal(validateProse(trA.dailyGuidance.goodFor, { mode: "reading" }).ok, true);
+      assert.equal(validateProse(trA.dailyGuidance.watchFor, { mode: "reading" }).ok, true);
       for (const pr of trA.skySummary) assert.equal(validateProse(pr, { mode: "reading" }).ok, true);
-      for (const hit of trA.tier1Chapters) assert.equal(validateProse(hit.readingBody, { mode: "reading" }).ok, true);
+      for (const hit of trA.tier1Chapters) {
+        assert.equal(validateProse(hit.plainTitle, { mode: "reading" }).ok, true);
+        assert.equal(validateProse(hit.readingBody, { mode: "reading" }).ok, true);
+      }
       assert.equal(checkStemRepetition(trA.tier1Chapters.map(h => h.readingBody)).ok, true);
     }
   }
 });
 
-test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + wings, 6 Instinct stacks) & pedagogy voice audit", () => {
-  // 1. Validate 100% of assessment prompts, hints, options, and system explainers under pedagogy rules
+test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + adaptive fear check + 1 wing, 6 Instinct stacks) & pedagogy voice audit", () => {
+  // 1. Validate 100% of assessment prompts, options, core-fear prompts, and system explainers under pedagogy rules
+  assert.equal(MBTI_SCENARIOS.length, 6);
+  assert.equal(ENNEAGRAM_CORE_SCENARIOS.length, 4);
+  assert.equal(INSTINCT_SCENARIOS.length, 4);
+
   for (const q of MBTI_SCENARIOS) {
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
     for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
   }
   for (const q of ENNEAGRAM_CORE_SCENARIOS) {
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
     for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
   }
+  for (const [coreStr, txt] of Object.entries(ENNEAGRAM_CORE_FEAR_PROMPTS)) {
+    assert.equal(validateProse(txt, { mode: "pedagogy" }).ok, true, `Fear ${coreStr}`);
+  }
   for (const [coreStr, qs] of Object.entries(ENNEAGRAM_WING_SCENARIOS)) {
+    assert.equal(qs.length, 1);
     for (const q of qs) {
       assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}`);
       for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}.${o.wing}`);
@@ -506,7 +524,6 @@ test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + wings, 6 Inst
   }
   for (const q of INSTINCT_SCENARIOS) {
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    if (q.whyHint) assert.equal(validateProse(q.whyHint, { mode: "pedagogy" }).ok, true, q.id);
     for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
   }
   for (const [k, ex] of Object.entries(SYSTEM_EXPLAINERS)) {
@@ -514,59 +531,67 @@ test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + wings, 6 Inst
     assert.equal(validateProse(ex.tip, { mode: "pedagogy" }).ok, true, k);
   }
 
-  // 2. Test all 16 MBTI types converge #1 from their archetypal cognitive answers
-  const helperByFn = { Ti: "ti_helper", Te: "te_helper", Fi: "fi_helper", Fe: "fe_helper" };
-  const closeByFn = { Ne: "ne_open", Ni: "ni_converge", Se: "se_test", Si: "si_verify" };
+  // 2. Test all 16 MBTI types converge #1 + verify Ni+Ti+I+P -> INTP (not ISTP)
   for (const t of Object.values(MBTI_TYPES)) {
     const [dom, aux] = t.stack;
     const isPerc = ["Ni", "Ne", "Si", "Se"].includes(dom);
     const pFn = isPerc ? dom : aux;
     const jFn = isPerc ? aux : dom;
-    const pAtt = pFn.toLowerCase();
-    const jAtt = jFn.toLowerCase();
-    const m5 = dom === "Ne" || dom === "Se" ? "ep" : dom === "Ni" || dom === "Si" ? "ip" : dom === "Te" || dom === "Fe" ? "ej" : "ij";
-    const m6 = (dom === "Ne" || dom === "Se") ? "low_si" : (dom === "Ni" || dom === "Si") ? "low_se" : (dom === "Te" || dom === "Fe") ? "low_fi" : "low_fe";
     const ans = {
-      m1: pAtt,
-      m2: pAtt,
-      m3: jAtt,
-      m4: jAtt,
-      m5,
-      m6,
-      m7: closeByFn[pFn],
-      m8: helperByFn[jFn]
+      m1: pFn.toLowerCase(),
+      m2: pFn.toLowerCase(),
+      m3: jFn.toLowerCase(),
+      m4: jFn.toLowerCase(),
+      m5: t.code[0].toLowerCase(),
+      m6: t.code[3].toLowerCase()
     };
     const res = scoreMbtiAssessment(ans);
     assert.equal(res.topMatch.code, t.code, `Expected ${t.code}, got ${res.topMatch.code}`);
   }
+  const niTiEdge = scoreMbtiAssessment({ m1: "ni", m2: "ni", m3: "ti", m4: "ti", m5: "i", m6: "p" });
+  assert.equal(niTiEdge.topMatch.code, "INTP", `Expected INTP on Ni+Ti+I+P, got ${niTiEdge.topMatch.code}`);
 
-  // 3. Test all 9 Enneagram cores converge #1 via triad + tiebreaker scenarios
+  // 3. Test all 9 Enneagram cores converge #1 via 4 orthogonal AG(2,3) triads + adaptive tiebreaker + 1-question wing
   const triadAnswers = {
-    1: { e1: "gut", e2: "gut", e3: "comp", e4: "comp", e5: "dutiful", e6: "dutiful", e7: "t1", e8: "none", e9: "none" },
-    2: { e1: "heart", e2: "heart", e3: "pos", e4: "pos", e5: "dutiful", e6: "dutiful", e7: "none", e8: "t2", e9: "none" },
-    3: { e1: "heart", e2: "heart", e3: "comp", e4: "comp", e5: "assertive", e6: "assertive", e7: "none", e8: "t3", e9: "none" },
-    4: { e1: "heart", e2: "heart", e3: "react", e4: "react", e5: "withdrawn", e6: "withdrawn", e7: "none", e8: "t4", e9: "none" },
-    5: { e1: "head", e2: "head", e3: "comp", e4: "comp", e5: "withdrawn", e6: "withdrawn", e7: "none", e8: "none", e9: "t5" },
-    6: { e1: "head", e2: "head", e3: "react", e4: "react", e5: "dutiful", e6: "dutiful", e7: "none", e8: "none", e9: "t6" },
-    7: { e1: "head", e2: "head", e3: "pos", e4: "pos", e5: "assertive", e6: "assertive", e7: "none", e8: "none", e9: "t7" },
-    8: { e1: "gut", e2: "gut", e3: "react", e4: "react", e5: "assertive", e6: "assertive", e7: "t8", e8: "none", e9: "none" },
-    9: { e1: "gut", e2: "gut", e3: "pos", e4: "pos", e5: "withdrawn", e6: "withdrawn", e7: "t9", e8: "none", e9: "none" }
+    1: { e1: "gut", e2: "comp", e3: "dutiful", e4: "frust" },
+    2: { e1: "heart", e2: "pos", e3: "dutiful", e4: "reject" },
+    3: { e1: "heart", e2: "comp", e3: "assertive", e4: "attach" },
+    4: { e1: "heart", e2: "react", e3: "withdrawn", e4: "frust" },
+    5: { e1: "head", e2: "comp", e3: "withdrawn", e4: "reject" },
+    6: { e1: "head", e2: "react", e3: "dutiful", e4: "attach" },
+    7: { e1: "head", e2: "pos", e3: "assertive", e4: "frust" },
+    8: { e1: "gut", e2: "react", e3: "assertive", e4: "reject" },
+    9: { e1: "gut", e2: "pos", e3: "withdrawn", e4: "attach" }
   };
   for (const [cStr, ans] of Object.entries(triadAnswers)) {
     const res = scoreEnneagramCore(ans);
     assert.equal(res.topCore.num, Number(cStr), `Expected Enneagram ${cStr}, got ${res.topCore.num}`);
+    assert.ok(res.topCore.score > res.runnerUpCore.score + 5, `Expected clean AG(2,3) separation for ${cStr}`);
   }
-  assert.equal(scoreEnneagramWing(5, { w5_1: "5w4", w5_2: "5w4" }).wing, "5w4");
-  assert.equal(scoreEnneagramWing(5, { w5_1: "5w6", w5_2: "5w6" }).wing, "5w6");
-  assert.equal(scoreEnneagramWing(5, { w5_1: "", w5_2: "" }).wing, "");
+  const mixedRes = scoreEnneagramCore({ e1: "head", e2: "comp", e3: "dutiful", e4: "attach" });
+  const tbQ = buildEnneagramTiebreakerQuestion(mixedRes.rankedCores);
+  assert.equal(tbQ.options.length, 3);
+  const tbResolved = scoreEnneagramCore({ e1: "head", e2: "comp", e3: "dutiful", e4: "attach", e5: "core_6" });
+  assert.equal(tbResolved.topCore.num, 6);
 
-  // 4. Test Instinctual Stack assessment across stacks
-  const spSxRes = scoreInstinctAssessment({ i1: "sp", i2: "sx", i3: "sp", i4: "sp", i5: "sx", i6: "blind_so" });
-  assert.equal(spSxRes.topStack.code, "sp/sx");
-  assert.equal(spSxRes.blindSpot, "so");
+  assert.equal(scoreEnneagramWing(5, { w5_1: "5w4" }).wing, "5w4");
+  assert.equal(scoreEnneagramWing(5, { w5_1: "5w6" }).wing, "5w6");
+  assert.equal(scoreEnneagramWing(5, { w5_1: "" }).wing, "");
 
-  const sxSpRes = scoreInstinctAssessment({ i1: "sx", i2: "sx", i3: "sp", i4: "sx", i5: "sp", i6: "blind_so" });
-  assert.equal(sxSpRes.topStack.code, "sx/sp");
+  // 4. Test all 6 Instinctual stacks converge #1 cleanly without tieOrder bias
+  const stackCases = [
+    ["sp/sx", { i1: "sp", i2: "sx", i3: "sp", i4: "blind_so" }, "so"],
+    ["sp/so", { i1: "sp", i2: "so", i3: "sp", i4: "blind_sx" }, "sx"],
+    ["sx/sp", { i1: "sx", i2: "sp", i3: "sx", i4: "blind_so" }, "so"],
+    ["sx/so", { i1: "sx", i2: "so", i3: "sx", i4: "blind_sp" }, "sp"],
+    ["so/sp", { i1: "so", i2: "sp", i3: "so", i4: "blind_sx" }, "sx"],
+    ["so/sx", { i1: "so", i2: "sx", i3: "so", i4: "blind_sp" }, "sp"]
+  ];
+  for (const [code, ans, expectedBlind] of stackCases) {
+    const res = scoreInstinctAssessment(ans);
+    assert.equal(res.topStack.code, code, `Expected ${code}, got ${res.topStack.code}`);
+    assert.equal(res.blindSpot, expectedBlind);
+  }
 });
 
 test("3-Pillar Multisystem Synthesis, Zero-Nag Skipped Metrics, Relationship Contexts (Romantic/Platonic/Professional), & Passport Codec", () => {
@@ -691,6 +716,58 @@ test("3-Pillar Multisystem Synthesis, Zero-Nag Skipped Metrics, Relationship Con
   assert.equal(parsedBackup.passport.relationshipContext, "platonic");
   assert.equal(parsedBackup.passport.inputA.birthSkipped, true);
   assert.equal(parsedBackup.passport.inputB.label, "Taylor");
+  assert.equal(parsedBackup.passport.savedPeople.length, 1);
+
+  // 5. Multi-Person Roster (schema v2), Per-Contact Context Isolation, & v1->v2 Migration
+  let roster = [];
+  roster = upsertSavedPerson(roster, {
+    id: "p_friend",
+    relationshipContext: "platonic",
+    input: { ...samples.leguin, isSample: false, label: "Casey" }
+  });
+  roster = upsertSavedPerson(roster, {
+    id: "p_coworker",
+    relationshipContext: "professional",
+    input: { ...typoOnlyInput, label: "Jordan", mbti: "INTJ" }
+  });
+  roster = upsertSavedPerson(roster, {
+    id: "p_partner",
+    relationshipContext: "romantic",
+    input: { ...typoOnlyInput, label: "Alex", mbti: "ENFP" }
+  });
+  assert.equal(roster.length, 3);
+  const multiJson = serializePassportBackup({
+    mode: "couple",
+    relationshipContext: "professional",
+    theme: "parchment",
+    inputA: typoOnlyInput,
+    inputB: roster[1].input,
+    savedPeople: roster,
+    activePersonId: "p_coworker"
+  });
+  const multiParsed = parsePassportBackup(multiJson);
+  assert.equal(multiParsed.ok, true);
+  assert.equal(multiParsed.passport.savedPeople.length, 3);
+  assert.equal(multiParsed.passport.activePersonId, "p_coworker");
+  assert.equal(multiParsed.passport.relationshipContext, "professional");
+  assert.equal(multiParsed.passport.savedPeople.find(p => p.id === "p_friend").relationshipContext, "platonic");
+  assert.equal(multiParsed.passport.savedPeople.find(p => p.id === "p_partner").relationshipContext, "romantic");
+  assert.equal(removeSavedPerson(multiParsed.passport.savedPeople, "p_friend").length, 2);
+
+  // v1 backup migration auto-populates savedPeople
+  const legacyV1Json = JSON.stringify({
+    meridianPassportVersion: 1,
+    mode: "couple",
+    relationshipContext: "platonic",
+    theme: "night",
+    primary: typoOnlyInput,
+    partner: { ...samples.leguin, isSample: false, label: "Sam" }
+  });
+  const migratedV1 = parsePassportBackup(legacyV1Json);
+  assert.equal(migratedV1.ok, true);
+  assert.equal(migratedV1.passport.savedPeople.length, 1);
+  assert.equal(migratedV1.passport.savedPeople[0].relationshipContext, "platonic");
+  assert.equal(migratedV1.passport.savedPeople[0].input.label, "Sam");
 });
 
 test("Cloudflare Worker fetch() handles CORS, validation, KV cache hits, quotas, and voice-guard negative caching", async () => {
@@ -887,5 +964,290 @@ test("Cloudflare Worker fetch() handles CORS, validation, KV cache hits, quotas,
     assert.equal(fetchCalls, 2);
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+test("Round 2 regression: multisystem roleWords, stress de-escalation, zero tautologies, and Solo backup hygiene", () => {
+  const stressRoles = new Set();
+  for (const code of Object.keys(MBTI_TYPES)) {
+    const prof = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", mbti: code }, "solo", chironTable);
+    const traits = listProfileActiveTraits(prof);
+    const stress = traits.find(t => t.key === "mbti:stress");
+    assert.ok(stress && stress.isStress === true);
+    assert.notEqual(stress.roleWord, "exhaustion recovery");
+    stressRoles.add(stress.roleWord);
+  }
+  assert.equal(stressRoles.size, 8, "Each of 8 inferior functions must have a distinct roleWord");
+
+  const ennRoles = new Set();
+  for (const core of Object.keys(ENNEAGRAM_CORES)) {
+    const prof = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", ennCore: Number(core), ennWing: "" }, "solo", chironTable);
+    const enn = listProfileActiveTraits(prof).find(t => t.key === "enn:core");
+    assert.ok(enn);
+    assert.notEqual(enn.roleWord, "core emotional motivation");
+    ennRoles.add(enn.roleWord);
+  }
+  assert.equal(ennRoles.size, 9, "Each of 9 Enneagram cores must have a distinct roleWord");
+
+  const instRoles = new Set();
+  const instPills = new Set();
+  for (const code of ["sp/sx", "sp/so", "sx/sp", "sx/so", "so/sp", "so/sx"]) {
+    const prof = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", instinct: code }, "solo", chironTable);
+    const inst = listProfileActiveTraits(prof).find(t => t.key === "inst:stack");
+    assert.ok(inst);
+    assert.notEqual(inst.roleWord, "daily attention and energy priorities");
+    instRoles.add(inst.roleWord);
+    instPills.add(inst.shortPill);
+  }
+  assert.equal(instRoles.size, 6, "All 6 instinct stacks must have distinct roleWords");
+  assert.equal(instPills.size, 6, "All 6 instinct stacks must have distinct shortPills");
+
+  const profSaganA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex" }, "couple", chironTable);
+  const profLeguinB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam" }, "couple", chironTable);
+  const profSaganB = buildAstronomicalProfile("b", { ...samples.sagan, isSample: false, label: "Sam" }, "couple", chironTable);
+  // Explicit collision fixture: ENTP (Si stress) vs ISFJ (Si lead, Ne stress) + same Enneagram/Instinct
+  const profSiStress = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", mbti: "ENTP", ennCore: 5, ennWing: "5w6", instinct: "sp/sx" }, "couple", chironTable);
+  const profSiLead = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam", mbti: "ISFJ", ennCore: 5, ennWing: "5w4", instinct: "sp/sx" }, "couple", chironTable);
+
+  const tautologyRx = /\b([a-z][a-z /&,-]{2,48})\s+(?:versus|vs\.?|compared with|and)\s+\1\b/i;
+  const zoomTautologyRx = /zooms in on ([^.,;]{3,60}) while the other prioritizes \1\b/i;
+
+  for (const [pA, pB, tag] of [
+    [profSaganA, profLeguinB, "distinct"],
+    [profSaganA, profSaganB, "identical"],
+    [profSiStress, profSiLead, "si_collision"]
+  ]) {
+    const tListA = listProfileActiveTraits(pA);
+    const tListB = listProfileActiveTraits(pB);
+    for (const ctx of Object.keys(RELATIONSHIP_CONTEXTS)) {
+      for (const tA of tListA) {
+        for (const tB of tListB) {
+          const res = computeCrossPersonPairReading(pA, pB, tA.key, tB.key, ctx);
+          assert.ok(res && res.paragraphs.length === 2, `${tag}.${ctx}.${tA.key}.${tB.key}`);
+          if (tA.isStress || tB.isStress) {
+            assert.notEqual(res.badge, "Exact Shared Habit", `${tag}.${ctx}.${tA.key}.${tB.key} must not call stress an Exact Shared Habit`);
+            const stressFn = (tA.isStress ? tA : tB).fnCode;
+            const underStressHead = FUNCTION_META[stressFn].underStress.slice(0, 28).toLowerCase();
+            assert.ok(
+              res.paragraphs.join(" ").toLowerCase().includes(underStressHead),
+              `${tag}.${ctx}.${tA.key}.${tB.key} missing real underStress copy`
+            );
+          }
+          for (const text of [...res.paragraphs, res.playbook]) {
+            const rendered = interpolateNames(text, "Alex", "Sam");
+            const v = validateProse(rendered, { mode: "reading", field: `${tag}.${ctx}.${tA.key}.${tB.key}` });
+            assert.equal(v.ok, true, `voice-guard failed on ${v.field}: ${v.rule} (${v.match})`);
+            assert.equal(zoomTautologyRx.test(rendered), false, `Zoom tautology in ${tag}.${ctx}: ${rendered}`);
+            const tm = rendered.match(tautologyRx);
+            if (tm && !["one", "and", "both"].includes(tm[1].trim().toLowerCase())) {
+              assert.fail(`Tautological comparison "${tm[0]}" in ${tag}.${ctx}.${tA.key}.${tB.key}: ${rendered}`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Self cross-reference on mbti:stress avoids labeling pressure tell as an ordinary strength
+  const selfStress = computeSelfLayerCrossRef(profSiStress, "mbti:lead", "mbti:stress");
+  assert.ok(selfStress && selfStress.badge.includes("Pressure Tell"));
+  for (const pr of selfStress.paragraphs) {
+    assert.equal(validateProse(pr, { mode: "reading" }).ok, true);
+  }
+
+  // Switching to Solo must never upsert stale inputB into savedPeople
+  const soloJson = serializePassportBackup({
+    mode: "solo",
+    relationshipContext: "romantic",
+    theme: "parchment",
+    inputA: { ...samples.sagan, isSample: false, label: "Alex" },
+    inputB: { ...samples.leguin, isSample: false, label: "StalePartner" },
+    savedPeople: []
+  });
+  const soloParsed = parsePassportBackup(soloJson);
+  assert.equal(soloParsed.ok, true);
+  assert.equal(soloParsed.passport.mode, "solo");
+  assert.equal(soloParsed.passport.inputB, null);
+  assert.equal(soloParsed.passport.savedPeople.length, 0);
+});
+
+test("Round 3 regression: distinct Romantic/Platonic/Professional Together modes, contextual synastry, AI merge, and Sky tab rename", () => {
+  const profA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex" }, "couple", chironTable);
+  const profB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam" }, "couple", chironTable);
+  const profIdentB = buildAstronomicalProfile("b", { ...samples.sagan, isSample: false, label: "Sam" }, "couple", chironTable);
+  const profSiStress = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", mbti: "ENTP", ennCore: 5, ennWing: "5w6", instinct: "sp/sx" }, "couple", chironTable);
+  const profSiLead = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam", mbti: "ISFJ", ennCore: 5, ennWing: "5w4", instinct: "sp/sx" }, "couple", chironTable);
+
+  const leakRx = /\b(?:romantic|romance|affection|affectionate|partners|unhurried evening|dating)\b/i;
+
+  // 1. Contextual synastry weighting across Romantic, Platonic, and Professional
+  const synByCtx = {};
+  const sigByCtx = {};
+  for (const ctx of ["romantic", "platonic", "professional"]) {
+    const syn = computeSynastryPairs(profA, profB, ctx);
+    assert.equal(syn.relationshipContext, ctx);
+    assert.ok(syn.synastryLinks.length > 0);
+    synByCtx[ctx] = syn;
+    sigByCtx[ctx] = syn.synastryLinks.map(l => `${l.aNode}-${l.bNode}`).join("|");
+  }
+  assert.equal(new Set(Object.values(sigByCtx)).size, 3, "Synastry ranking must shift meaningfully across Romantic, Platonic, and Professional");
+
+  // 2. Multisystem overview, takeaways, drives, instincts, presets, cogBridge, and Magi/transit hydration
+  const rmByCtx = {};
+  const sharedByCtx = {};
+  for (const ctx of ["romantic", "platonic", "professional"]) {
+    const pA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex" }, "couple", chironTable);
+    const pB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam" }, "couple", chironTable);
+    const syn = computeSynastryPairs(pA, pB, ctx);
+    const mc = buildMagiCoupleAnalysis(pA, pB);
+    applyBaselineSynthesis(pA, pB, syn, mc, ctx);
+    rmByCtx[ctx] = pA.relationshipMultisystem;
+
+    const trA = computePersonalTransits(Astronomy, new Date("2026-06-15T12:00:00Z"), pA, chironTable);
+    const trB = computePersonalTransits(Astronomy, new Date("2026-06-15T12:00:00Z"), pB, chironTable);
+    hydrateTransitReadings(trA, pA, trB, pB, ctx);
+    sharedByCtx[ctx] = trA.sharedWeek;
+
+    assert.equal(pA.relationshipMultisystem.takeaways.length, 3);
+    assert.equal(pA.relationshipMultisystem.presets.length, 6);
+    for (const pr of pA.relationshipMultisystem.presets) {
+      assert.ok(listProfileActiveTraits(pA).some(t => t.key === pr.keyA), `Missing keyA ${pr.keyA} in ${ctx}`);
+      assert.ok(listProfileActiveTraits(pB).some(t => t.key === pr.keyB), `Missing keyB ${pr.keyB} in ${ctx}`);
+    }
+
+    const synTexts = syn.synastryLinks.map(l => interpolateNames(l.body, "Alex", "Sam"));
+    assert.equal(checkStemRepetition(synTexts).ok, true, `Synastry stem repetition failed in ${ctx}`);
+
+    const allProse = [
+      ...pA.relationshipMultisystem.overview,
+      ...pA.relationshipMultisystem.takeaways.map(t => t.body),
+      ...pA.relationshipMultisystem.driveSection.paragraphs,
+      ...pA.relationshipMultisystem.instinctSection.paragraphs,
+      pA.relationshipMultisystem.cogBridge.shorthand,
+      pA.relationshipMultisystem.cogBridge.repairNote,
+      ...pA.relationshipMultisystem.cogBridge.bridges.map(b => b.note),
+      ...syn.synastryLinks.map(l => l.body),
+      ...mc.readings.overview,
+      ...mc.readings.polygonCards.map(c => c.body),
+      ...mc.readings.chironCards.map(c => c.body),
+      ...mc.readings.saturnCards.map(c => c.body),
+      ...trA.sharedWeek.paragraphs
+    ];
+
+    for (const raw of allProse) {
+      const text = interpolateNames(raw, "Alex", "Sam");
+      const v = validateProse(text, { mode: "reading", field: `r3.${ctx}` });
+      assert.equal(v.ok, true, `voice-guard failed in ${ctx}: ${v.rule} (${v.match}) -> ${text}`);
+      if (ctx !== "romantic") {
+        assert.equal(leakRx.test(text), false, `Romantic leak in ${ctx}: ${text}`);
+      }
+    }
+  }
+
+  // Verify genuine cross-mode differentiation
+  assert.notEqual(rmByCtx.romantic.overview.join(" "), rmByCtx.platonic.overview.join(" "));
+  assert.notEqual(rmByCtx.platonic.overview.join(" "), rmByCtx.professional.overview.join(" "));
+  assert.notEqual(rmByCtx.romantic.overview.join(" "), rmByCtx.professional.overview.join(" "));
+
+  for (let i = 0; i < 3; i++) {
+    assert.notEqual(rmByCtx.romantic.takeaways[i].title, rmByCtx.platonic.takeaways[i].title);
+    assert.notEqual(rmByCtx.platonic.takeaways[i].title, rmByCtx.professional.takeaways[i].title);
+    assert.notEqual(rmByCtx.romantic.takeaways[i].body, rmByCtx.platonic.takeaways[i].body);
+    assert.notEqual(rmByCtx.platonic.takeaways[i].body, rmByCtx.professional.takeaways[i].body);
+  }
+  assert.notEqual(rmByCtx.romantic.presets[0].label, rmByCtx.platonic.presets[0].label);
+  assert.notEqual(rmByCtx.platonic.presets[0].label, rmByCtx.professional.presets[0].label);
+  assert.notEqual(rmByCtx.romantic.cogBridge.shorthand, rmByCtx.platonic.cogBridge.shorthand);
+  assert.notEqual(rmByCtx.platonic.cogBridge.shorthand, rmByCtx.professional.cogBridge.shorthand);
+  assert.notEqual(sharedByCtx.romantic.paragraphs[1], sharedByCtx.platonic.paragraphs[1]);
+  assert.notEqual(sharedByCtx.platonic.paragraphs[1], sharedByCtx.professional.paragraphs[1]);
+
+  // Typology-only presets & synthesis stay clean
+  const typoA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", birthSkipped: true }, "couple", chironTable);
+  const typoB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam", birthSkipped: true }, "couple", chironTable);
+  for (const ctx of ["romantic", "platonic", "professional"]) {
+    const rmTypo = buildRelationshipMultisystem(typoA, typoB, ctx, null, null);
+    assert.ok(rmTypo.presets.length >= 3);
+    assert.equal(validateProse(interpolateNames(rmTypo.overview.join(" "), "Alex", "Sam"), { mode: "reading" }).ok, true);
+  }
+
+  // 3. Cross-person pair reading sweep across fixtures & contexts
+  for (const [pA, pB, tag] of [
+    [profA, profB, "distinct"],
+    [profA, profIdentB, "identical"],
+    [profSiStress, profSiLead, "si_collision"]
+  ]) {
+    const tListA = listProfileActiveTraits(pA);
+    const tListB = listProfileActiveTraits(pB);
+    for (const tA of tListA) {
+      for (const tB of tListB) {
+        const resRom = computeCrossPersonPairReading(pA, pB, tA.key, tB.key, "romantic");
+        const resPlat = computeCrossPersonPairReading(pA, pB, tA.key, tB.key, "platonic");
+        const resPro = computeCrossPersonPairReading(pA, pB, tA.key, tB.key, "professional");
+        assert.notEqual(resRom.playbook, resPlat.playbook, `${tag}.${tA.key}.${tB.key} playbook rom vs plat`);
+        assert.notEqual(resPlat.playbook, resPro.playbook, `${tag}.${tA.key}.${tB.key} playbook plat vs pro`);
+        for (const [ctx, res] of [["romantic", resRom], ["platonic", resPlat], ["professional", resPro]]) {
+          for (const raw of [...res.paragraphs, res.playbook]) {
+            const txt = interpolateNames(raw, "Alex", "Sam");
+            assert.equal(validateProse(txt, { mode: "reading" }).ok, true, `${tag}.${ctx}.${tA.key}.${tB.key}`);
+            assert.equal(/\bin a (?:romantic|platonic|professional) bond\b/i.test(txt), false, `Generic bond boilerplate in ${txt}`);
+            if (ctx !== "romantic") {
+              assert.equal(leakRx.test(txt), false, `Leak in ${tag}.${ctx}.${tA.key}.${tB.key}: ${txt}`);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 4. mergeAiCoupleData updates both synastryBundle.overview and profileA.relationshipMultisystem.overview
+  const aiOverview = ["Custom live overview paragraph one.", "Custom live overview paragraph two."];
+  const pMergeA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex" }, "couple", chironTable);
+  const pMergeB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam" }, "couple", chironTable);
+  const synMerge = computeSynastryPairs(pMergeA, pMergeB, "professional");
+  applyBaselineSynthesis(pMergeA, pMergeB, synMerge, null, "professional");
+  mergeAiCoupleData(pMergeA, pMergeB, synMerge, { overview: aiOverview }, null);
+  assert.deepEqual(synMerge.overview, aiOverview);
+  assert.deepEqual(pMergeA.relationshipMultisystem.overview, aiOverview);
+
+  // 5. Magi Saturn Moon/Venus context overrides & UI badge wiring
+  for (const [ctx, expectedBadge] of [
+    ["romantic", "Pacing & Candor Check"],
+    ["platonic", "Boundary Check"],
+    ["professional", "Accountability Check"]
+  ]) {
+    const pMagA = buildAstronomicalProfile("a", { ...samples.sagan, isSample: false, label: "Alex", houseSystem: "magi" }, "couple", chironTable);
+    const pMagB = buildAstronomicalProfile("b", { ...samples.leguin, isSample: false, label: "Sam", houseSystem: "magi" }, "couple", chironTable);
+    const synMc = {
+      chironLinks: [],
+      saturnChecks: [
+        { saturnLabel: "Alex's Saturn", partnerName: "Sam's Moon", partnerId: "moon", type: "Square", orbText: "1.1°", dimension: "Longitude" },
+        { saturnLabel: "Sam's Saturn", partnerName: "Alex's Venus", partnerId: "venus", type: "Conjunction", orbText: "0.9°", dimension: "Longitude" }
+      ],
+      combinedGeoPolygons: [],
+      combinedHelioPolygons: [],
+      crossDec: []
+    };
+    applyBaselineSynthesis(pMagA, pMagB, null, synMc, ctx);
+    assert.equal(synMc.readings.saturnCards.length, 2);
+    for (const card of synMc.readings.saturnCards) {
+      assert.equal(card.badge, expectedBadge);
+      assert.equal(validateProse(interpolateNames(card.body, "Alex", "Sam"), { mode: "reading" }).ok, true);
+      if (ctx !== "romantic") {
+        assert.equal(card.body.includes("quiet evening off"), false, `Saturn Moon domestic leak in ${ctx}`);
+        assert.equal(leakRx.test(card.body), false, `Romantic leak in ${ctx} Saturn card: ${card.body}`);
+      }
+    }
+  }
+
+  // 6. UI tab & Solo header renamed from Timing back to Sky + Magi Saturn badge rendered (checked in Node fs runtime)
+  if (typeof fs !== "undefined" && typeof rootDir !== "undefined") {
+    const uiSrc = fs.readFileSync(path.join(rootDir, "src/ui.js"), "utf8");
+    assert.ok(uiSrc.includes('{ id: "transits", desktopLabel: "Sky", mobileLabel: "Sky" }'));
+    assert.ok(uiSrc.includes("Live Sky</div>"));
+    assert.ok(uiSrc.includes("activeProf.name)}'s Sky</h2>"));
+    assert.ok(uiSrc.includes('${escHtml(c.badge || "Pacing Check")}'));
+    assert.equal(uiSrc.includes('desktopLabel: "Timing"'), false);
+    assert.equal(uiSrc.includes("Live Timing"), false);
   }
 });

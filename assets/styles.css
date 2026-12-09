@@ -2818,3 +2818,164 @@ html, body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Multi-Person Roster Bar & Plain-Language Sky Guidance
+   ========================================================================== */
+.roster-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.roster-bar-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roster-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.roster-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-solid);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.roster-chip:hover {
+  border-color: var(--accent);
+}
+
+.roster-chip.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.roster-chip-ctx {
+  font-size: 0.7rem;
+  font-weight: 500;
+  opacity: 0.78;
+}
+
+.sky-guidance-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.sky-guidance-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.tech-astro-details {
+  margin-top: 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.82rem;
+}
+
+.tech-astro-details summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.tech-astro-details-body {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--ink-muted);
+  line-height: 1.5;
+}
+
+/* Together Mode Per-Lens Visual Differentiation */
+.together-stage {
+  --rel-accent: var(--accent);
+  --rel-tint: var(--accent-soft);
+}
+
+.together-stage[data-rel-context="platonic"] {
+  --rel-accent: var(--air);
+  --rel-tint: rgba(127, 170, 212, 0.14);
+}
+
+.together-stage[data-rel-context="professional"] {
+  --rel-accent: var(--earth);
+  --rel-tint: rgba(121, 178, 148, 0.14);
+}
+
+#appShell[data-theme="parchment"] .together-stage[data-rel-context="platonic"] {
+  --rel-tint: rgba(55, 97, 138, 0.11);
+}
+
+#appShell[data-theme="parchment"] .together-stage[data-rel-context="professional"] {
+  --rel-tint: rgba(58, 110, 84, 0.11);
+}
+
+.together-stage .editorial-hero {
+  border-top: 2px solid var(--rel-accent);
+  padding-top: 18px;
+}
+
+.together-stage .rel-kicker {
+  color: var(--rel-accent);
+}
+
+.together-stage .placement-chip.active {
+  background: var(--rel-accent);
+  border-color: var(--rel-accent);
+  color: var(--accent-ink);
+}
+
+.together-stage .seg-clean-btn.active {
+  color: var(--rel-accent);
+}
+
+.roster-chip[data-ctx="platonic"]:not(.active) .roster-chip-ctx {
+  color: var(--air);
+  opacity: 0.95;
+}
+
+.roster-chip[data-ctx="professional"]:not(.active) .roster-chip-ctx {
+  color: var(--earth);
+  opacity: 0.95;
+}
+
+.roster-chip[data-ctx="romantic"]:not(.active) .roster-chip-ctx {
+  color: var(--accent);
+  opacity: 0.95;
+}

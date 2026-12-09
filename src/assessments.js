@@ -1,237 +1,155 @@
-// Standalone Psychometric Scenario Assessments for Meridian Onboarding:
-// 1. MBTI (8 real-life scenario questions scoring all 8 Jungian cognitive functions -> Top 2 types)
-// 2. Enneagram Core & Wing (9 triad-intersection scenarios across Center, Harmonic, & Hornevian + 2 dynamic Wing scenarios)
-// 3. Instinctual Stack (6 scenarios scoring sp, sx, so + blind spot)
+// Simplified Psychometric Scenario Assessments for Meridian:
+// 1. MBTI (6 forced-choice bipolar axis + cognitive function scenarios -> Top 2 types)
+// 2. Enneagram Core & Wing (4 orthogonal triad scenarios + 1 adaptive core-fear check + 1 wing check)
+// 3. Instinctual Drives (4 3-zone & Luckovich scenarios scoring sp, sx, so + blind spot)
 // All copy passes src/voice-guard.js (mode: "pedagogy").
 
 import { ENNEAGRAM_CORES, INSTINCT_STACKS, MBTI_TYPES } from "./typology.js";
 
 // ============================================================================
-// 1. Myers-Briggs Cognitive Function Scenario Assessment (8 Questions)
+// 1. Myers-Briggs Bipolar & Cognitive Function Assessment (6 Questions)
 // ============================================================================
 
 export const MBTI_SCENARIOS = [
   {
     id: "m1",
-    chapter: "How You Spot Patterns & Facts",
-    prompt: "You step into a messy, unfamiliar problem at work or home with zero instruction manual. What do you do in the first fifteen minutes?",
-    whyHint: "Compares how your eyes naturally scan new territory before you start making decisions.",
+    chapter: "Gathering Information",
+    prompt: "Stepping into an unfamiliar problem with no guide, what pulls your attention first?",
     options: [
       {
         id: "ne",
-        text: "Sketch four or five side-angles, ask open 'what if' questions, and connect it to similar puzzles from unrelated fields.",
-        weights: { Ne: 3.2 }
+        text: "Branching out into fresh possibilities and unusual links across separate topics.",
+        weights: { Ne: 3.2, N: 2.5 }
       },
       {
         id: "ni",
-        text: "Sit quietly until all the loose details settle into one underlying pattern showing where this whole thing is heading.",
-        weights: { Ni: 3.2 }
+        text: "Stepping back until the scattered clues settle into one long-range direction.",
+        weights: { Ni: 3.2, N: 2.5 }
       },
       {
         id: "se",
-        text: "Touch the actual materials, test a quick first move right away, and watch what responds in real time.",
-        weights: { Se: 3.2 }
+        text: "Testing the real setup with your own hands and watching what responds right now.",
+        weights: { Se: 3.2, S: 2.5 }
       },
       {
         id: "si",
-        text: "Check what worked the last time a situation looked like this, organize the known facts, and inspect the concrete details.",
-        weights: { Si: 3.2 }
+        text: "Checking concrete facts and comparing against what proved reliable last time.",
+        weights: { Si: 3.2, S: 2.5 }
       }
     ]
   },
   {
     id: "m2",
-    chapter: "How You Spot Patterns & Facts",
-    prompt: "Halfway through an ongoing group project, what makes you notice first that the current plan is drifting off course?",
-    whyHint: "Reveals which kind of signal catches your attention without conscious effort.",
+    chapter: "Spotting Drift",
+    prompt: "Midway through a group project, what makes you notice first that a plan is slipping?",
     options: [
       {
         id: "ne",
-        text: "A sudden side-idea exposes an unexpected option nobody in the room even considered exploring yet.",
-        weights: { Ne: 3.2 }
+        text: "A surprise angle exposes a smarter path nobody in the room explored yet.",
+        weights: { Ne: 3.2, N: 2.5 }
       },
       {
         id: "ni",
-        text: "A quiet conviction that the trajectory leads straight into a bottleneck three months from now.",
-        weights: { Ni: 3.2 }
+        text: "A quiet sense that the current arc leads into a bottleneck months ahead.",
+        weights: { Ni: 3.2, N: 2.5 }
       },
       {
         id: "se",
-        text: "Immediate tone, pacing, or physical friction right in front of you tells you people are stalling now.",
-        weights: { Se: 3.2 }
+        text: "Immediate pace, tone, or physical friction right in front of you shows people stalling.",
+        weights: { Se: 3.2, S: 2.5 }
       },
       {
         id: "si",
-        text: "Specific benchmarks, promises, or quality details slipped compared to the steady baseline you remember.",
-        weights: { Si: 3.2 }
+        text: "Specific benchmarks, promises, or craft details drifted from the steady baseline.",
+        weights: { Si: 3.2, S: 2.5 }
       }
     ]
   },
   {
     id: "m3",
-    chapter: "How You Weigh Hard Calls",
-    prompt: "You have to make an important call before every fact is settled. Which inner test settles the decision for you?",
-    whyHint: "Measures whether your judgment checks internal logic, measurable results, personal conscience, or shared harmony first.",
+    chapter: "Weighing Decisions",
+    prompt: "When you have to make a tough call before every fact is settled, which inner test settles it?",
     options: [
       {
         id: "ti",
-        text: "Stripping the reasoning down to first principles: does the underlying explanation actually hold together without loopholes?",
-        weights: { Ti: 3.2 }
+        text: "Testing the underlying logic from first principles to see if any premise leaks.",
+        weights: { Ti: 3.2, T: 2.5 }
       },
       {
         id: "te",
-        text: "Looking at clear cause, effect, and cost: which option produces the cleanest measurable outcome on schedule?",
-        weights: { Te: 3.2 }
+        text: "Weighing clear cause, cost, and which option delivers a measurable result on time.",
+        weights: { Te: 3.2, T: 2.5 }
       },
       {
         id: "fi",
-        text: "Checking quiet conscience: even if it takes longer or surprises others, can I stand behind this sincerely?",
-        weights: { Fi: 3.2 }
+        text: "Checking quiet personal conscience to be sure you can stand behind it honestly.",
+        weights: { Fi: 3.2, F: 2.5 }
       },
       {
         id: "fe",
-        text: "Reading how the choice lands on everyone involved: does this keep mutual trust intact and bring people with us?",
-        weights: { Fe: 3.2 }
+        text: "Reading how the call lands on everyone involved so mutual trust stays intact.",
+        weights: { Fe: 3.2, F: 2.5 }
       }
     ]
   },
   {
     id: "m4",
-    chapter: "How You Weigh Hard Calls",
-    prompt: "During a tense disagreement with smart people you respect, what annoys you fastest?",
-    whyHint: "Irritation during debate often points directly at your primary decision standard.",
+    chapter: "Handling Friction",
+    prompt: "During a tense debate with smart people you respect, what wears on you fastest?",
     options: [
       {
         id: "ti",
-        text: "Repeating fuzzy buzzwords or sloppy claims that collapse as soon as someone asks how the argument actually works.",
-        weights: { Ti: 3.2 }
+        text: "Fuzzy buzzwords or sloppy claims that fall apart under one direct question.",
+        weights: { Ti: 3.2, T: 2.5 }
       },
       {
         id: "te",
-        text: "Going around in abstract circles for an hour without naming an owner, deadline, or clear next milestone.",
-        weights: { Te: 3.2 }
+        text: "Circling in abstract talk without naming an owner, deadline, or next milestone.",
+        weights: { Te: 3.2, T: 2.5 }
       },
       {
         id: "fi",
-        text: "Pretending enthusiasm for consensus just to look agreeable when someone's real conviction points the other way.",
-        weights: { Fi: 3.2 }
+        text: "Faking enthusiasm for group harmony when private conviction points another way.",
+        weights: { Fi: 3.2, F: 2.5 }
       },
       {
         id: "fe",
-        text: "Scoring sharp intellectual points while ignoring the tension rising across the room.",
-        weights: { Fe: 3.2 }
+        text: "Scoring sharp points while ignoring the tension building across the room.",
+        weights: { Fe: 3.2, F: 2.5 }
       }
     ]
   },
   {
     id: "m5",
-    chapter: "Your Default Morning Rhythm",
-    prompt: "When nobody is rushing you on an ordinary morning, how does your attention naturally start moving?",
-    whyHint: "Distinguishes which habit runs automatically in first gear versus which one supports it as a co-pilot.",
+    chapter: "Mental Energy",
+    prompt: "After a demanding day, how does your mind naturally reset and sort out its best thoughts?",
     options: [
       {
-        id: "ep",
-        text: "Curiosity pulls outward right away: checking what shifted, tossing around fresh leads, or diving straight into live action.",
-        weights: { Ne: 1.9, Se: 1.9 }
+        id: "e",
+        text: "Initiating outward motion: talking ideas through aloud, trading sparks, and engaging live rooms.",
+        weights: { E: 4.5 }
       },
       {
-        id: "ip",
-        text: "Stepping back quietly to review the big arc or check trusted notes before deciding where to spend the day's focus.",
-        weights: { Ni: 1.9, Si: 1.9 }
-      },
-      {
-        id: "ej",
-        text: "Setting clear priorities out loud, structuring steps, or checking in on the people counting on you.",
-        weights: { Te: 1.9, Fe: 1.9 }
-      },
-      {
-        id: "ij",
-        text: "Working privately through a thorny puzzle or checking in with your own principles before opening the door to others.",
-        weights: { Ti: 1.9, Fi: 1.9 }
+        id: "i",
+        text: "Containing energy privately: stepping into quiet solitude to reflect before sharing finished thoughts.",
+        weights: { I: 4.5 }
       }
     ]
   },
   {
     id: "m6",
-    chapter: "What Drains You Under Pressure",
-    prompt: "At the end of an exhausting week, which mistake or blind spot catches you off guard first?",
-    whyHint: "Tracks the opposite pole of your strongest habit, helping separate closely related types.",
+    chapter: "Everyday Rhythm",
+    prompt: "When an open week lies ahead of you, which working style feels most natural?",
     options: [
       {
-        id: "low_si",
-        text: "Letting routine errands, meals, and sleep slip while chasing five exciting threads at once.",
-        weights: { Ne: 1.5, Se: 1.5, Si: -0.6 }
+        id: "j",
+        text: "Settling decisions early, locking clear structure, and finishing open loops ahead of time.",
+        weights: { J: 4.5 }
       },
       {
-        id: "low_se",
-        text: "Locking onto one careful expectation and getting jarred when unexpected real-world chaos interrupts.",
-        weights: { Ni: 1.5, Si: 1.5, Se: -0.6 }
-      },
-      {
-        id: "low_fi",
-        text: "Carrying practical goals or everyone else's expectations flat-out until quiet personal resentment boils over.",
-        weights: { Te: 1.5, Fe: 1.5, Fi: -0.6 }
-      },
-      {
-        id: "low_fe",
-        text: "Pulling behind a private wall, nitpicking flaws solo, and skipping small social check-ins that mattered.",
-        weights: { Ti: 1.5, Fi: 1.5, Fe: -0.6 }
-      }
-    ]
-  },
-  {
-    id: "m7",
-    chapter: "Settling Complex Decisions",
-    prompt: "When a major personal or creative decision feels almost right, what is your natural closing move?",
-    whyHint: "Tests whether closure comes from narrowing toward a settled path or testing fresh openings.",
-    options: [
-      {
-        id: "ne_open",
-        text: "Keep a few parallel doors cracked until an unexpected link shows a smarter third option.",
-        weights: { Ne: 1.7, Ti: 0.6, Fi: 0.6 }
-      },
-      {
-        id: "ni_converge",
-        text: "Cut away competing noise until one long-range path stands out clearly above the rest.",
-        weights: { Ni: 1.7, Te: 0.6, Fe: 0.6 }
-      },
-      {
-        id: "se_test",
-        text: "Take a tangible step immediately and let real-time feedback tell you whether to double down or pivot.",
-        weights: { Se: 1.7, Ti: 0.6, Fi: 0.6 }
-      },
-      {
-        id: "si_verify",
-        text: "Double-check proven precedents and practical upkeep so the decision holds up calmly next year too.",
-        weights: { Si: 1.7, Te: 0.6, Fe: 0.6 }
-      }
-    ]
-  },
-  {
-    id: "m8",
-    chapter: "How Close Friends Describe You",
-    prompt: "If someone who knows you well described how you help a friend through a tough week, what would they say?",
-    whyHint: "Checks how your thinking and values show up naturally around trusted people.",
-    options: [
-      {
-        id: "ti_helper",
-        text: "Untangles the confusing knot calmly with sharp questions until the person sees the core problem clearly.",
-        weights: { Ti: 1.8 }
-      },
-      {
-        id: "te_helper",
-        text: "Helps turn a vague overwhelm into a practical step-by-step plan and removes real bottlenecks.",
-        weights: { Te: 1.8 }
-      },
-      {
-        id: "fi_helper",
-        text: "Listens without fake cheerleading and stands faithfully beside what genuinely matters to them.",
-        weights: { Fi: 1.8 }
-      },
-      {
-        id: "fe_helper",
-        text: "Notices unspoken exhaustion immediately, warms the room, and helps people feel genuinely understood.",
-        weights: { Fe: 1.8 }
+        id: "p",
+        text: "Keeping plans adaptive and open-ended so fresh discoveries can reshape your route midstream.",
+        weights: { P: 4.5 }
       }
     ]
   }
@@ -239,20 +157,30 @@ export const MBTI_SCENARIOS = [
 
 export function scoreMbtiAssessment(answers = {}) {
   const fnScores = { Ni: 0, Ne: 0, Si: 0, Se: 0, Ti: 0, Te: 0, Fi: 0, Fe: 0 };
+  const dichotomyScores = { E: 0, I: 0, S: 0, N: 0, T: 0, F: 0, J: 0, P: 0 };
+
   for (const q of MBTI_SCENARIOS) {
     const pickedId = answers[q.id];
     if (!pickedId) continue;
     const opt = q.options.find(o => o.id === pickedId);
     if (!opt) continue;
-    for (const [fn, w] of Object.entries(opt.weights)) {
-      if (fn in fnScores) fnScores[fn] += w;
+    for (const [k, w] of Object.entries(opt.weights)) {
+      if (k in fnScores) fnScores[k] += w;
+      if (k in dichotomyScores) dichotomyScores[k] += w;
     }
   }
 
   const rankedTypes = Object.values(MBTI_TYPES)
     .map(t => {
-      const [dom, aux, tert, inf] = t.stack;
-      const score = 3.0 * fnScores[dom] + 2.2 * fnScores[aux] + 0.65 * fnScores[tert] - 0.35 * fnScores[inf];
+      const [L0, L1, L2, L3] = t.code.split("");
+      const [dom, aux] = t.stack;
+      const score =
+        dichotomyScores[L0] +
+        dichotomyScores[L1] +
+        dichotomyScores[L2] +
+        dichotomyScores[L3] +
+        1.4 * fnScores[dom] +
+        1.1 * fnScores[aux];
       return {
         ...t,
         score: Math.round(score * 100) / 100
@@ -267,157 +195,110 @@ export function scoreMbtiAssessment(answers = {}) {
     runnerUp,
     rankedTypes,
     functionScores: fnScores,
+    dichotomyScores,
     confidenceDelta: Math.round((topMatch.score - runnerUp.score) * 100) / 100
   };
 }
 
 // ============================================================================
-// 2. Enneagram Core & Dynamic Wing Assessment (9 Core + 2 Wing Questions)
+// 2. Enneagram Core (4 Orthogonal Triads + Adaptive Core Fear) & 1 Wing Check
 // ============================================================================
 
 export const ENNEAGRAM_CORE_SCENARIOS = [
   {
     id: "e1",
-    chapter: "Core Intelligence Center",
-    prompt: "Before words even catch up, where does your gut reaction land first when an unexpected problem hits?",
-    whyHint: "Enneagram separates instinctual Gut (8, 9, 1), relational Heart (2, 3, 4), and analytical Head (5, 6, 7) responses.",
+    chapter: "Intelligence Center",
+    prompt: "When an unexpected snag hits, where does your first reaction register before words catch up?",
     options: [
-      { id: "gut", text: "A direct bodily sense of right vs. wrong, autonomy, or wanting things settled without fuss.", add: { 8: 2.5, 9: 2.5, 1: 2.5 } },
-      { id: "heart", text: "Immediate awareness of connection, recognition, sincerity, or how you are standing with the people involved.", add: { 2: 2.5, 3: 2.5, 4: 2.5 } },
-      { id: "head", text: "Rapid mental scanning: gathering answers, testing risks, or opening room to figure out what comes next.", add: { 5: 2.5, 6: 2.5, 7: 2.5 } }
+      { id: "gut", text: "A direct bodily push around boundaries, fairness, or getting things settled straight away.", add: { 8: 2.6, 9: 2.6, 1: 2.6 } },
+      { id: "heart", text: "Immediate awareness of connection, recognition, sincerity, or how you stand with people.", add: { 2: 2.6, 3: 2.6, 4: 2.6 } },
+      { id: "head", text: "Rapid mental scanning: gathering answers, spotting risks, or opening room to maneuver.", add: { 5: 2.6, 6: 2.6, 7: 2.6 } }
     ]
   },
   {
     id: "e2",
-    chapter: "Core Intelligence Center",
-    prompt: "Which recurring frustration wears on you most across ordinary weeks?",
-    whyHint: "Each intelligence center carries a signature tension around control, esteem, or safety.",
+    chapter: "Coping Under Frustration",
+    prompt: "When a plan you care about breaks at a bad hour, what is your immediate emotional move?",
     options: [
-      { id: "gut", text: "Feeling pushed around, ignored, or forced to live with sloppy standards when things could be straightforward.", add: { 8: 2.5, 9: 2.5, 1: 2.5 } },
-      { id: "heart", text: "Feeling unappreciated, misread, or boxed into an image that leaves the real you unseen.", add: { 2: 2.5, 3: 2.5, 4: 2.5 } },
-      { id: "head", text: "Feeling unprepared, cornered without clarity, or trapped in routines with zero breathing room.", add: { 5: 2.5, 6: 2.5, 7: 2.5 } }
+      { id: "comp", text: "Set feelings aside temporarily, isolate objective facts, and solve the breakdown calmly.", add: { 1: 2.5, 3: 2.5, 5: 2.5 } },
+      { id: "pos", text: "Steady the mood, highlight what still works, and pivot toward an upbeat fix.", add: { 2: 2.5, 7: 2.5, 9: 2.5 } },
+      { id: "react", text: "Name the friction candidly right away and test who is being honest about real stakes.", add: { 4: 2.5, 6: 2.5, 8: 2.5 } }
     ]
   },
   {
     id: "e3",
-    chapter: "Coping Style When Plans Break",
-    prompt: "A project you care about hits an unexpected roadblock at the worst possible hour. What is your first coping move?",
-    whyHint: "Maps Harmonic coping groups: objective Competency (1, 3, 5), Positive Outlook (2, 7, 9), or candid Reactive (4, 6, 8).",
+    chapter: "Relational Stance",
+    prompt: "Walking into an unstructured room where nobody has moved yet, how do you orient yourself?",
     options: [
-      { id: "comp", text: "Set emotions aside temporarily, isolate the facts calmly, and solve the breakdown efficiently.", add: { 1: 2.5, 3: 2.5, 5: 2.5 } },
-      { id: "pos", text: "Steady the mood, reframe what is still working, and look for an upbeat way forward without dwelling.", add: { 2: 2.5, 7: 2.5, 9: 2.5 } },
-      { id: "react", text: "Name the friction candidly right away and test who is actually being honest about the real stakes.", add: { 4: 2.5, 6: 2.5, 8: 2.5 } }
+      { id: "assertive", text: "Step straight forward, claim momentum, and push events into motion yourself.", add: { 3: 2.4, 7: 2.4, 8: 2.4 } },
+      { id: "dutiful", text: "Spot what needs handling so commitments stay fair and nobody gets left stranded.", add: { 1: 2.4, 2: 2.4, 6: 2.4 } },
+      { id: "withdrawn", text: "Guard quiet inner space first and observe from an angle before spending your focus.", add: { 4: 2.4, 5: 2.4, 9: 2.4 } }
     ]
   },
   {
     id: "e4",
-    chapter: "Coping Style When Plans Break",
-    prompt: "When someone close to you offers vague reassurance instead of addressing a real snag, how do you react internally?",
-    whyHint: "Shows how you handle emotional ambiguity under real pressure.",
+    chapter: "Core Expectation",
+    prompt: "Under ordinary weeks, which underlying tension wears on your patience most steadily?",
     options: [
-      { id: "comp", text: "I want objective next steps and clear standards, not hand-waving.", add: { 1: 2.5, 3: 2.5, 5: 2.5 } },
-      { id: "pos", text: "If the tension is already high, I appreciate keeping spirits constructive and avoiding unnecessary drama.", add: { 2: 2.5, 7: 2.5, 9: 2.5 } },
-      { id: "react", text: "Polite gloss makes me skeptical; I respect someone far more for admitting when something genuinely stings.", add: { 4: 2.5, 6: 2.5, 8: 2.5 } }
-    ]
-  },
-  {
-    id: "e5",
-    chapter: "Social & Energy Stance",
-    prompt: "When you walk toward something you strongly want, how do you naturally move relative to other people?",
-    whyHint: "Distinguishes Assertive movers (3, 7, 8), Dutiful anchors (1, 2, 6), and Withdrawn observers (4, 5, 9).",
-    options: [
-      { id: "assertive", text: "Step straight forward, claim room, and push events into motion rather than waiting to be invited.", add: { 3: 2.5, 7: 2.5, 8: 2.5 } },
-      { id: "dutiful", text: "Honor earned commitments first, pull your weight reliably, and look for what is fair to everyone involved.", add: { 1: 2.5, 2: 2.5, 6: 2.5 } },
-      { id: "withdrawn", text: "Guard a quiet inner space first, step back from noise, and decide on your own unhurried terms.", add: { 4: 2.5, 5: 2.5, 9: 2.5 } }
-    ]
-  },
-  {
-    id: "e6",
-    chapter: "Social & Energy Stance",
-    prompt: "In an unstructured group where nobody has taken charge yet, where do you usually land?",
-    whyHint: "Confirms your baseline relational stance under zero external structure.",
-    options: [
-      { id: "assertive", text: "Naturally taking initiative or energizing the room around a clear move.", add: { 3: 2.5, 7: 2.5, 8: 2.5 } },
-      { id: "dutiful", text: "Spotting what needs to get handled so nothing breaks or leaves someone stranded.", add: { 1: 2.5, 2: 2.5, 6: 2.5 } },
-      { id: "withdrawn", text: "Observing quietly from an angle until something genuinely earns your full focus.", add: { 4: 2.5, 5: 2.5, 9: 2.5 } }
-    ]
-  },
-  {
-    id: "e7",
-    chapter: "What Protects Your Peace",
-    prompt: "Inside the Gut triad (autonomy, peace, integrity), which sentence sounds unmistakably like your private rule?",
-    whyHint: "Directly separates Type 8, Type 9, and Type 1.",
-    options: [
-      { id: "t8", text: "Nobody owns my time or pushes my circle around; if something needs confrontation, I will walk straight into it.", add: { 8: 3.1 } },
-      { id: "t9", text: "Most storms pass if you keep a steady keel, hear every side fairly, and protect ordinary peace at home.", add: { 9: 3.1 } },
-      { id: "t1", text: "Doing clean, principled craft matters even when nobody checks your work; sloppy shortcuts bother me deeply.", add: { 1: 3.1 } },
-      { id: "none", text: "None of those is my main driver; relationships or understanding worries weigh more heavily on me.", add: { 2: 0.4, 3: 0.4, 4: 0.4, 5: 0.4, 6: 0.4, 7: 0.4 } }
-    ]
-  },
-  {
-    id: "e8",
-    chapter: "Identity & Appreciation",
-    prompt: "Inside the Heart triad (care, competence, authenticity), which pattern shows up most when you care deeply?",
-    whyHint: "Directly separates Type 2, Type 3, and Type 4.",
-    options: [
-      { id: "t2", text: "Noticing right away what trusted people need and stepping in warmly before they even have to ask.", add: { 2: 3.1 } },
-      { id: "t3", text: "Raising the bar, turning goals into real visible wins, and earning respect through sharp execution.", add: { 3: 3.1 } },
-      { id: "t4", text: "Refusing to water down honest taste or real feeling just to blend smoothly with everyone else.", add: { 4: 3.1 } },
-      { id: "none", text: "None of those hits center stage for me; independence or preparation concerns fit closer.", add: { 1: 0.4, 5: 0.4, 6: 0.4, 7: 0.4, 8: 0.4, 9: 0.4 } }
-    ]
-  },
-  {
-    id: "e9",
-    chapter: "Clarity & Uncertainty",
-    prompt: "Inside the Head triad (depth, readiness, freedom), which habit keeps you grounded when life feels uncertain?",
-    whyHint: "Directly separates Type 5, Type 6, and Type 7.",
-    options: [
-      { id: "t5", text: "Studying a subject to the bottom in private so you stay self-reliant and do not owe anyone blind trust.", add: { 5: 3.1 } },
-      { id: "t6", text: "Pressure-testing assumptions early, checking for weak seams, and keeping loyal allies close.", add: { 6: 3.1 } },
-      { id: "t7", text: "Keeping options open, spotting fresh opportunities fast, and refusing to get locked inside dull ruts.", add: { 7: 3.1 } },
-      { id: "none", text: "None of those is my core pull; boundaries, peace, or personal standards lead for me.", add: { 1: 0.4, 2: 0.4, 3: 0.4, 4: 0.4, 8: 0.4, 9: 0.4 } }
+      { id: "frust", text: "Measuring real life against an ideal standard and noticing where reality falls short.", add: { 1: 2.7, 4: 2.7, 7: 2.7 } },
+      { id: "reject", text: "Feeling cornered into needing someone, preferring to stay indispensable or self-contained.", add: { 2: 2.7, 5: 2.7, 8: 2.7 } },
+      { id: "attach", text: "Working hard to stay aligned with trusted people, reliable footing, or proven expectations.", add: { 3: 2.7, 6: 2.7, 9: 2.7 } }
     ]
   }
 ];
+
+export const ENNEAGRAM_CORE_FEAR_PROMPTS = {
+  1: "Core concern: cutting corners or being flawed, driving strict integrity and personal correction.",
+  2: "Core concern: being unwanted or unappreciated, driving warm attentiveness to what others need.",
+  3: "Core concern: failing to matter or looking incompetent, driving visible achievement and focus.",
+  4: "Core concern: lacking personal significance, driving fierce authenticity and unfiltered taste.",
+  5: "Core concern: being overwhelmed or helpless, driving private mastery and self-reliance.",
+  6: "Core concern: being blindsided without support, driving skepticism, testing, and loyal backup.",
+  7: "Core concern: feeling trapped in pain or dull limitation, driving wide options and fast forward motion.",
+  8: "Core concern: being controlled or betrayed, driving blunt autonomy and protecting your circle.",
+  9: "Core concern: losing connection through conflict, driving steady calm and keeping everyday peace."
+};
+
+export function buildEnneagramTiebreakerQuestion(rankedCores = []) {
+  const candidates = rankedCores.slice(0, 3).map(c => Number(c.num)).filter(n => n >= 1 && n <= 9);
+  const fallback = [5, 6, 9];
+  while (candidates.length < 3) {
+    const next = fallback.find(n => !candidates.includes(n));
+    if (!next) break;
+    candidates.push(next);
+  }
+  return {
+    id: "e5",
+    chapter: "Core Motivation Check",
+    prompt: "Which deeper protective rule feels closest to the engine running underneath your habits?",
+    options: candidates.map(num => ({
+      id: `core_${num}`,
+      coreNum: num,
+      text: ENNEAGRAM_CORE_FEAR_PROMPTS[num]
+    }))
+  };
+}
 
 export const ENNEAGRAM_WING_SCENARIOS = {
   1: [
     {
       id: "w1_1",
-      prompt: "When you hold yourself to a high standard on something important, which accent fits closer?",
+      prompt: "When you hold yourself to a high standard on important work, which accent fits closer?",
       options: [
-        { wing: "1w9", text: "1w9: Measured, patient, and low-key; you clean up the work quietly rather than lecturing people." },
-        { wing: "1w2", text: "1w2: Warm, engaged, and hands-on; you care just as much about helping people improve alongside the work." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w1_2",
-      prompt: "When someone ignores an agreed standard, what comes out first?",
-      options: [
-        { wing: "1w9", text: "Dry understatement and stepping back to fix the underlying structure yourself." },
-        { wing: "1w2", text: "Direct coaching or stepping in personally to straighten things out with the people involved." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "1w9", text: "1w9: Measured, patient, and low-key, cleaning up flaws quietly on your own." },
+        { wing: "1w2", text: "1w2: Warm, engaged, and hands-on, coaching people forward alongside the craft." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
   2: [
     {
       id: "w2_1",
-      prompt: "How does your warmth show up around friends and collaborators?",
+      prompt: "How does your warmth show up around friends and close collaborators?",
       options: [
-        { wing: "2w1", text: "2w1: Quiet, principled dependability behind the scenes without needing public applause." },
-        { wing: "2w3", text: "2w3: Upbeat, sociable energy that naturally brings groups together and lifts the room." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w2_2",
-      prompt: "When helping someone solve a snag, what feels most natural?",
-      options: [
-        { wing: "2w1", text: "Making sure it is handled carefully, fairly, and right from the ground up." },
-        { wing: "2w3", text: "Encouraging confidence and helping them win visibly in the real world." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "2w1", text: "2w1: Quiet, principled dependability behind the scenes without seeking applause." },
+        { wing: "2w3", text: "2w3: Upbeat, sociable energy that brings groups together and lifts the room." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -426,18 +307,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w3_1",
       prompt: "What drives your pride in finished work most strongly?",
       options: [
-        { wing: "3w2", text: "3w2: Shared wins with loyal people and bringing good momentum to a group." },
-        { wing: "3w4", text: "3w4: Distinct craft, original taste, and building something that clearly bears your personal signature." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w3_2",
-      prompt: "Off the clock, where does your ambition lean?",
-      options: [
-        { wing: "3w2", text: "Connecting people, hosting effortlessly, and staying socially tuned in." },
-        { wing: "3w4", text: "Private creative taste, high aesthetic bars, and unhurried personal projects." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "3w2", text: "3w2: Shared wins with loyal allies and bringing momentum to a team." },
+        { wing: "3w4", text: "3w4: Distinct craft, original taste, and work bearing your personal signature." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -446,18 +318,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w4_1",
       prompt: "How do you channel personal taste and individuality in everyday life?",
       options: [
-        { wing: "4w3", text: "4w3: Turning distinct perspective into polished, visible work or lively self-expression." },
-        { wing: "4w5", text: "4w5: Quiet, independent observation, digging deep into ideas far away from crowds." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w4_2",
-      prompt: "In an unfamiliar room, which reflex shows up sooner?",
-      options: [
-        { wing: "4w3", text: "Engaging expressively and caring how your craft lands on others." },
-        { wing: "4w5", text: "Watching quietly from the edge and taking in details nobody else noticed." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "4w3", text: "4w3: Turning distinct perspective into visible craft and lively expression." },
+        { wing: "4w5", text: "4w5: Quiet, independent observation, digging deep into ideas away from crowds." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -466,18 +329,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w5_1",
       prompt: "When you immerse yourself deeply in mastering a subject, what pulls you most?",
       options: [
-        { wing: "5w4", text: "5w4: Original synthesis, personal creative voice, and following unconventional questions." },
-        { wing: "5w6", text: "5w6: Empirical rigor, tested systems, and building knowledge that holds up under real scrutiny." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w5_2",
-      prompt: "Under uncertainty, what steadies you fastest?",
-      options: [
-        { wing: "5w4", text: "Stepping into solitary creative reflection until an authentic angle clicks." },
-        { wing: "5w6", text: "Checking concrete facts, troubleshooting edge cases, and comparing notes with a trusted equal." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "5w4", text: "5w4: Original synthesis, personal creative voice, and unconventional questions." },
+        { wing: "5w6", text: "5w6: Empirical rigor, tested structure, and knowledge that holds under scrutiny." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -486,18 +340,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w6_1",
       prompt: "How do you test plans and spot risks ahead of time?",
       options: [
-        { wing: "6w5", text: "6w5: Independent research, dry skepticism, and relying on thorough quiet preparation." },
-        { wing: "6w7", text: "6w7: Quick banter, testing ideas out loud with trusted company, and keeping humor alive under pressure." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w6_2",
-      prompt: "With close allies, how does your loyalty look day to day?",
-      options: [
-        { wing: "6w5", text: "Measured, private, and steady through thick and thin without flashy display." },
-        { wing: "6w7", text: "Warm, playful, and quick to turn tense moments into shared laughter." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "6w5", text: "6w5: Independent research, dry skepticism, and thorough quiet preparation." },
+        { wing: "6w7", text: "6w7: Quick banter, testing ideas aloud with trusted friends, and keeping humor alive." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -506,18 +351,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w7_1",
       prompt: "What flavor characterizes your curiosity and forward energy?",
       options: [
-        { wing: "7w6", text: "7w6: Collaborative, warm, and loyal, bringing bright ideas straight to friends and teammates." },
-        { wing: "7w8", text: "7w8: Bold, direct, and self-sufficient, backing broad curiosity with unapologetic grit." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w7_2",
-      prompt: "When a plan gets blocked, which instinct kicks in first?",
-      options: [
-        { wing: "7w6", text: "Checking in with trusted allies to improvise a smart workaround together." },
-        { wing: "7w8", text: "Pushing straight through the bottleneck yourself and raising the tempo." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "7w6", text: "7w6: Collaborative, warm, and loyal, bringing bright ideas straight to your crew." },
+        { wing: "7w8", text: "7w8: Bold, direct, and self-sufficient, backing curiosity with unapologetic grit." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -526,18 +362,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       id: "w8_1",
       prompt: "How does your independence show up on an ordinary Tuesday?",
       options: [
-        { wing: "8w7", text: "8w7: High-energy, fast-moving, and entrepreneurial, chasing fresh autonomy and bold projects." },
-        { wing: "8w9", text: "8w9: Calm, unhurried, and immovable, speaking only when needed and keeping peace until a boundary is crossed." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w8_2",
-      prompt: "Around people inside your circle, what tempo feels truer to you?",
-      options: [
-        { wing: "8w7", text: "Lively candor, sharp humor, and always building the next plan." },
-        { wing: "8w9", text: "Grounded presence, dry warmth, and steady quiet dependability." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "8w7", text: "8w7: High-energy, fast-moving, and entrepreneurial, chasing bold autonomy." },
+        { wing: "8w9", text: "8w9: Calm, unhurried, and immovable, speaking only when a real boundary needs holding." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ],
@@ -547,17 +374,8 @@ export const ENNEAGRAM_WING_SCENARIOS = {
       prompt: "Beneath an easygoing surface, what holds your spine straight?",
       options: [
         { wing: "9w8", text: "9w8: A stubborn independent streak that quietly digs its heels in whenever pushed." },
-        { wing: "9w1", text: "9w1: A thoughtful sense of order, fair craftsmanship, and wanting things settled cleanly." },
-        { wing: "", text: "Balanced / neither wing stands out cleanly." }
-      ]
-    },
-    {
-      id: "w9_2",
-      prompt: "When you finally step in to settle an issue, what is your tone?",
-      options: [
-        { wing: "9w8", text: "Blunt, plain-spoken realism that ends debate quickly." },
-        { wing: "9w1", text: "Measured fairness that points out the principled path cleanly." },
-        { wing: "", text: "A fairly even mix of both." }
+        { wing: "9w1", text: "9w1: A thoughtful sense of order, fair craft, and wanting things settled cleanly." },
+        { wing: "", text: "Balanced between both accents." }
       ]
     }
   ]
@@ -565,6 +383,9 @@ export const ENNEAGRAM_WING_SCENARIOS = {
 
 export function scoreEnneagramCore(answers = {}) {
   const scores = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0, 9: 0 };
+  const e4Hits = new Set();
+  const e1Hits = new Set();
+
   for (const q of ENNEAGRAM_CORE_SCENARIOS) {
     const pickedId = answers[q.id];
     if (!pickedId) continue;
@@ -572,13 +393,30 @@ export function scoreEnneagramCore(answers = {}) {
     if (!opt || !opt.add) continue;
     for (const [coreStr, pts] of Object.entries(opt.add)) {
       const k = Number(coreStr);
-      if (k in scores) scores[k] += pts;
+      if (k in scores) {
+        scores[k] += pts;
+        if (q.id === "e4") e4Hits.add(k);
+        if (q.id === "e1") e1Hits.add(k);
+      }
     }
+  }
+
+  const e5Match = typeof answers.e5 === "string" ? answers.e5.match(/^core_([1-9])$/) : null;
+  if (e5Match) {
+    const pickedCore = Number(e5Match[1]);
+    scores[pickedCore] += 3.2;
   }
 
   const rankedCores = Object.values(ENNEAGRAM_CORES)
     .map(c => ({ ...c, score: Math.round(scores[c.num] * 100) / 100 }))
-    .sort((a, b) => b.score - a.score || a.num - b.num);
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const e4Diff = Number(e4Hits.has(b.num)) - Number(e4Hits.has(a.num));
+      if (e4Diff !== 0) return e4Diff;
+      const e1Diff = Number(e1Hits.has(b.num)) - Number(e1Hits.has(a.num));
+      if (e1Diff !== 0) return e1Diff;
+      return a.num - b.num;
+    });
 
   return {
     topCore: rankedCores[0],
@@ -605,7 +443,10 @@ export function scoreEnneagramWing(coreNum, wingAnswers = {}) {
   }
 
   const [wA, wB] = core.wings;
-  if (balancedVotes >= 2 || (counts[wA] === counts[wB])) {
+  if (balancedVotes > 0 && counts[wA] === 0 && counts[wB] === 0) {
+    return { wing: "", isBalanced: true, options: core.wings };
+  }
+  if (counts[wA] === counts[wB]) {
     return { wing: "", isBalanced: true, options: core.wings };
   }
   return {
@@ -616,74 +457,48 @@ export function scoreEnneagramWing(coreNum, wingAnswers = {}) {
 }
 
 // ============================================================================
-// 3. Instinctual Stack Scenario Assessment (6 Questions: sp / sx / so)
+// 3. Instinctual Drives Assessment (4 Questions: 3-Zone & Luckovich)
 // ============================================================================
 
 export const INSTINCT_SCENARIOS = [
   {
     id: "i1",
-    chapter: "Everyday Priorities",
-    prompt: "When life gets busy and you have to triage your time, which area refuses to wait?",
-    whyHint: "Identifies which basic survival pull takes priority before you feel settled.",
+    chapter: "First Survival Alarm",
+    prompt: "When an ordinary week tilts out of balance, which alarm goes off inside you first?",
     options: [
-      { id: "sp", text: "Sleep, good food, physical energy, finances, and making sure your home base is in order.", weights: { sp: 2.6 } },
-      { id: "sx", text: "Protecting undivided time for deep one-on-one chemistry or an absorbing pursuit that lights you up.", weights: { sx: 2.6 } },
-      { id: "so", text: "Staying tuned in to your friends, team morale, and where you stand in your wider community.", weights: { so: 2.6 } }
+      { id: "sp", text: "Physical tension or uneasiness until sleep, health, finances, and home basics feel solid.", weights: { sp: 2.8 } },
+      { id: "so", text: "Unsettled group tension, feeling out of the loop, or distance with trusted friends.", weights: { so: 2.8 } },
+      { id: "sx", text: "Restless flatness and boredom because life feels predictable and short on electric spark.", weights: { sx: 2.8 } }
     ]
   },
   {
     id: "i2",
-    chapter: "Social Rooms & Gatherings",
-    prompt: "You walk into an evening gathering with a mix of close friends and strangers. Where does your attention naturally go?",
-    whyHint: "Even people of the same personality type behave differently in groups depending on their top instinct.",
+    chapter: "Natural Attention",
+    prompt: "Walking into a lively room or new project, what does your radar track automatically?",
     options: [
-      { id: "sp", text: "Finding comfortable seating, decent food or drink, and tracking your own energy so you leave before burning out.", weights: { sp: 2.5 } },
-      { id: "sx", text: "Locking into one magnetic, candid conversation in a quiet corner instead of making small talk with twelve people.", weights: { sx: 2.5 } },
-      { id: "so", text: "Reading the room's temperature, noticing who knows whom, and pulling quieter guests into the shared circle.", weights: { so: 2.5 } }
+      { id: "sp", text: "Comfort, pacing your physical energy, and whether practical resources are well handled.", weights: { sp: 2.5 } },
+      { id: "so", text: "Subtle body language, group mood, and how people naturally fit or contribute together.", weights: { so: 2.5 } },
+      { id: "sx", text: "Who or what carries magnetic charge, intense curiosity, and an unfiltered edge.", weights: { sx: 2.5 } }
     ]
   },
   {
     id: "i3",
-    chapter: "Free Saturdays",
-    prompt: "With zero obligations on a free Saturday afternoon, which hour restores you most genuinely?",
-    whyHint: "Compares how physical grounding, intense immersion, or shared belonging recharges you.",
+    chapter: "Close Bonds",
+    prompt: "In your closest relationships, what makes the connection feel alive and trustworthy?",
     options: [
-      { id: "sp", text: "Training, cooking something from scratch, upgrading a practical tool, or enjoying uninterrupted quiet at home.", weights: { sp: 2.5 } },
-      { id: "sx", text: "Diving completely into a creative jam, intense conversation, or passion project that makes time disappear.", weights: { sx: 2.5 } },
-      { id: "so", text: "Hanging out with your regular crew, catching local culture, or trading notes on a shared team goal.", weights: { so: 2.5 } }
+      { id: "sp", text: "Steady daily rhythm, sharing home stewardship, and keeping practical promises quietly.", weights: { sp: 2.3 } },
+      { id: "so", text: "Mutual understanding, backing each other in public, and welcoming shared friends.", weights: { so: 2.3 } },
+      { id: "sx", text: "Raw candor, playful provocation, and high-voltage mutual fascination.", weights: { sx: 2.3 } }
     ]
   },
   {
     id: "i4",
-    chapter: "Early Warning Signs",
-    prompt: "What is usually the first signal that your weeks have gotten out of balance?",
-    whyHint: "Your dominant instinct alarms first when daily balance slips.",
+    chapter: "Blind Spot",
+    prompt: "Which area slips furthest off your radar until someone else reminds you?",
     options: [
-      { id: "sp", text: "Physical tension, messy routines, or feeling uneasy until finances, sleep, and home tasks feel solid.", weights: { sp: 2.5 } },
-      { id: "sx", text: "Restless boredom and flattening out because life feels polite, predictable, and short on real spark.", weights: { sx: 2.5 } },
-      { id: "so", text: "Feeling isolated, out of the loop, or frustrated with awkward group friction around you.", weights: { so: 2.5 } }
-    ]
-  },
-  {
-    id: "i5",
-    chapter: "In Close Bonds",
-    prompt: "In a close relationship or key partnership, what proves trust fastest to you?",
-    whyHint: "Separates practical stewardship, intense focus, and shared social alignment.",
-    options: [
-      { id: "sp", text: "Showing up reliably in daily life: sharing domestic rhythm, respecting quiet hours, and keeping practical promises.", weights: { sp: 2.4 } },
-      { id: "sx", text: "Total presence when together: zero masks, sharp banter, and real undivided focus on each other.", weights: { sx: 2.4 } },
-      { id: "so", text: "Backing each other openly in public, sharing values, and building a life that welcomes trusted friends.", weights: { so: 2.4 } }
-    ]
-  },
-  {
-    id: "i6",
-    chapter: "Your Quiet Blind Spot",
-    prompt: "Be honest: which lane is easiest for you to forget about completely until someone else brings it up?",
-    whyHint: "Naming your lowest priority locks in the exact order of your three-part stack.",
-    options: [
-      { id: "blind_sp", text: "Remembering mundane upkeep, stocking the fridge, or pacing sleep when an exciting project is moving.", weights: { sp: -2.3, sx: 1.0, so: 1.0 } },
-      { id: "blind_sx", text: "Leaning into raw intensity, spontaneous chemistry, or dropping steady balance for total one-track absorption.", weights: { sx: -2.3, sp: 1.0, so: 1.0 } },
-      { id: "blind_so", text: "Keeping up with group chats, networking events, and subtle social expectations across large circles.", weights: { so: -2.3, sp: 1.0, sx: 1.0 } }
+      { id: "blind_sp", text: "Pacing sleep, stocking basics, and routine upkeep when an absorbing pursuit takes over.", weights: { sp: -2.6, so: 0.7, sx: 0.7 } },
+      { id: "blind_so", text: "Keeping up with group threads, networking events, and subtle social expectations.", weights: { so: -2.6, sp: 0.7, sx: 0.7 } },
+      { id: "blind_sx", text: "Chasing raw intensity or dropping steady equilibrium for high-heat immersion.", weights: { sx: -2.6, sp: 0.7, so: 0.7 } }
     ]
   }
 ];
@@ -700,8 +515,7 @@ export function scoreInstinctAssessment(answers = {}) {
     }
   }
 
-  const tieOrder = { sp: 3, sx: 2, so: 1 };
-  const ordered = Object.keys(scores).sort((a, b) => scores[b] - scores[a] || tieOrder[b] - tieOrder[a]);
+  const ordered = Object.keys(scores).sort((a, b) => scores[b] - scores[a]);
   const [dom, aux, blind] = ordered;
   const stackCode = `${dom}/${aux}`;
   const runnerUpCode = scores[dom] - scores[aux] <= scores[aux] - scores[blind] ? `${aux}/${dom}` : `${dom}/${blind}`;

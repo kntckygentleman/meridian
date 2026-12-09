@@ -7,6 +7,10 @@ import { ordinalHouse } from "./houses.js";
 import {
   BODY_SIGN_PROSE,
   CHIRON_PARTNER_PROSE,
+  PLAIN_INNER_THEMES,
+  PLAIN_MOON_TONE,
+  PLAIN_OUTER_THEMES,
+  PLAIN_TARGET_AREAS,
   POLYGON_PROSE_BY_KIND,
   SATURN_PARTNER_PROSE,
   TRANSIT_INNER_PROSE,
@@ -143,7 +147,8 @@ export function applyBaselineSynthesis(profile, otherProfile = null, synastryBun
       instObj,
       otherProfile,
       selfToken,
-      partnerToken
+      partnerToken,
+      relationshipContext
     });
   });
 
@@ -158,14 +163,15 @@ export function applyBaselineSynthesis(profile, otherProfile = null, synastryBun
         instObj,
         otherProfile,
         selfToken,
-        partnerToken
+        partnerToken,
+        relationshipContext
       });
     });
   }
 
   // 4. Hydrate All 12 Houses (Placidus / Whole-Sign / Solar)
   if (!isMagi && Array.isArray(profile.houses) && profile.houses.length === 12) {
-    hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken);
+    hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken, relationshipContext);
   }
 
   // 5. Hydrate Signature Patterns (Standard or Magi Polygons)
@@ -178,7 +184,7 @@ export function applyBaselineSynthesis(profile, otherProfile = null, synastryBun
   allPatterns.forEach((pat, idx) => {
     if (!pat || seenPatObj.has(pat)) return;
     seenPatObj.add(pat);
-    hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken);
+    hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken, relationshipContext);
   });
 
   // 6. Hydrate 4-Part Cognitive Habit Map & Mind/Drive Wiring Cards
@@ -198,7 +204,7 @@ export function applyBaselineSynthesis(profile, otherProfile = null, synastryBun
     hydrateCoupleSynastry(profile, otherProfile, synastryBundle, relationshipContext);
   }
   if (otherProfile && !otherProfile.isTypologyOnly && magiCoupleBundle) {
-    magiCoupleBundle.readings = buildMagiCoupleReadings(profile, otherProfile, magiCoupleBundle);
+    magiCoupleBundle.readings = buildMagiCoupleReadings(profile, otherProfile, magiCoupleBundle, relationshipContext);
   }
 }
 
@@ -324,7 +330,7 @@ function buildOverviewPortrait(profile, mbtiObj, ennObj, wingHint, instObj) {
 }
 
 function hydrateSingleItem(item, idx, profile, ctx) {
-  const { isMagi, isHelio, mbtiObj, ennObj, instObj, otherProfile, selfToken, partnerToken } = ctx;
+  const { isMagi, isHelio, mbtiObj, ennObj, instObj, otherProfile, selfToken, partnerToken, relationshipContext = "romantic" } = ctx;
   const signObj = SIGNS[item.signIndex];
   const baseId = item.id;
   const bodyProse = BODY_SIGN_PROSE[baseId]?.[signObj.name] || `${item.name} in ${signObj.name} shapes ${item.shortRole.toLowerCase()} with ${signObj.el.toLowerCase()}-sign directness.`;
@@ -401,11 +407,11 @@ function hydrateSingleItem(item, idx, profile, ctx) {
   }
 
   item.partnerMirror = otherProfile && !otherProfile.isTypologyOnly && otherProfile.items
-    ? buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio)
+    ? buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio, relationshipContext)
     : "";
 }
 
-function hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken) {
+function hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToken, relationshipContext = "romantic") {
   const houseOpenings = [
     (h, s, occ) => occ ? `${s.name} sets the tone as you walk into unfamiliar rooms, amplified directly by ${occ}.` : `With ${s.name} greeting strangers at the door, first impressions stay composed and unforced.`,
     (h, s, occ) => occ ? `Money, tools, and earned self-reliance carry strong ${s.name} focus with ${occ} present here.` : `${s.name} guides how you earn your keep and judge lasting quality without financial drama.`,
@@ -474,14 +480,19 @@ function hydrateTwelveHouses(profile, mbtiObj, ennObj, otherProfile, partnerToke
     if (otherProfile && !otherProfile.isTypologyOnly && otherProfile.houses?.[idx]) {
       const oHouse = otherProfile.houses[idx];
       const oRuler = otherProfile.items[oHouse.ruler] || otherProfile.items.sun;
-      h.partnerMirror = `${partnerToken} approaches ${h.shortLabel.toLowerCase()} through ${SIGNS[oHouse.cuspSignIndex].name} (${oRuler.name} in ${oRuler.signName}), offering a distinct rhythm beside your ${signObj.name} style.`;
+      const houseCtxTail = relationshipContext === "professional"
+        ? "splitting responsibility cleanly across your separate approaches"
+        : relationshipContext === "platonic"
+          ? "keeping casual expectations and shared perspective easy"
+          : `offering a distinct rhythm beside your ${signObj.name} style`;
+      h.partnerMirror = `${partnerToken} approaches ${h.shortLabel.toLowerCase()} through ${SIGNS[oHouse.cuspSignIndex].name} (${oRuler.name} in ${oRuler.signName}), ${houseCtxTail}.`;
     } else {
       h.partnerMirror = "";
     }
   });
 }
 
-function hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken) {
+function hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, partnerToken, relationshipContext = "romantic") {
   const mapSource = pat.frame === "helio" ? profile.helioItems : profile.items;
   const nodeItems = (pat.nodes || []).map(nid => mapSource?.[nid] || profile.items?.[nid]).filter(Boolean);
   const namesPlain = nodeItems.map(n => `${n.name} (${n.signName})`).join(", ");
@@ -515,13 +526,28 @@ function hydratePatternObject(pat, idx, profile, mbtiObj, ennObj, otherProfile, 
 
   if (otherProfile && !otherProfile.isTypologyOnly && nodeItems[0]) {
     const matchOther = otherProfile.items?.[nodeItems[0].id] || otherProfile.items?.sun;
-    pat.partnerMirror = `${partnerToken}'s ${matchOther.signName} ${matchOther.name} brings its own perspective alongside ${namesPlain}.`;
+    const patCtxTail = relationshipContext === "professional"
+      ? `bringing practical contrast when tackling ${namesPlain} together`
+      : relationshipContext === "platonic"
+        ? `adding a fresh conversational angle beside ${namesPlain}`
+        : `bringing its own perspective alongside ${namesPlain}`;
+    pat.partnerMirror = `${partnerToken}'s ${matchOther.signName} ${matchOther.name} responds directly here, ${patCtxTail}.`;
   } else {
     pat.partnerMirror = "";
   }
 }
 
-function buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio = false) {
+function contextualPlanetRole(item, ctx) {
+  if (!item) return "";
+  if (item.id === "venus") {
+    if (ctx === "platonic") return "shared taste and diplomacy";
+    if (ctx === "professional") return "aesthetic judgment and rapport";
+  }
+  return (item.shortRole || "").toLowerCase();
+}
+
+function buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, isHelio = false, relationshipContext = "romantic") {
+  const ctx = relationshipContext === "platonic" || relationshipContext === "professional" ? relationshipContext : "romantic";
   const otherMap = isHelio ? (otherProfile.helioItems || {}) : (otherProfile.items || {});
   const otherSame = otherMap[item.id];
   let best = null;
@@ -542,12 +568,18 @@ function buildPartnerMirrorProse(item, otherProfile, selfToken, partnerToken, is
     }
   }
 
+  const lensTail = ctx === "professional"
+    ? "shaping how decisions, pacing, and accountability line up on shared work"
+    : ctx === "platonic"
+      ? "keeping candid talk and shared outlook lively in friendship"
+      : "coloring closeness, warmth, and everyday rhythm together";
+
   if (best) {
     const sameTail = otherSame ? `, while ${partnerToken}'s own ${otherSame.name} works from ${otherSame.signName}` : "";
-    return `${selfToken}'s ${item.signName} ${item.name} forms a close ${best.type.toLowerCase()} (${best.tag.toLowerCase()}) with ${partnerToken}'s ${best.cand.signName} ${best.cand.name}${sameTail}.`;
+    return `${selfToken}'s ${item.signName} ${item.name} forms a close ${best.type.toLowerCase()} (${best.tag.toLowerCase()}) with ${partnerToken}'s ${best.cand.signName} ${best.cand.name}${sameTail}, ${lensTail}.`;
   }
   if (otherSame) {
-    return `${selfToken}'s ${item.name} in ${item.signName} meets ${partnerToken}'s ${otherSame.name} in ${otherSame.signName}, pairing ${item.element.toLowerCase()} and ${otherSame.element.toLowerCase()} instincts around ${item.shortRole.toLowerCase()}.`;
+    return `${selfToken}'s ${item.name} in ${item.signName} meets ${partnerToken}'s ${otherSame.name} in ${otherSame.signName}, pairing ${item.element.toLowerCase()} and ${otherSame.element.toLowerCase()} instincts around ${contextualPlanetRole(item, ctx)}, ${lensTail}.`;
   }
   return "";
 }
@@ -752,6 +784,7 @@ function buildMagiProfileReadings(profile) {
 }
 
 function hydrateCoupleSynastry(profileA, profileB, synastryBundle, relationshipContext = "romantic") {
+  const ctx = relationshipContext === "platonic" || relationshipContext === "professional" ? relationshipContext : "romantic";
   const top = synastryBundle.synastryLinks[0];
   if (profileA.relationshipMultisystem?.overview?.length) {
     synastryBundle.overview = profileA.relationshipMultisystem.overview;
@@ -764,7 +797,31 @@ function hydrateCoupleSynastry(profileA, profileB, synastryBundle, relationshipC
       : [`Compare placements across both charts to see how your priorities and daily rhythms meet.`];
   }
 
-  const contextTag = relationshipContext === "professional" ? "Working Together" : relationshipContext === "platonic" ? "In Friendship" : "Close Bond";
+  const contextTag = ctx === "professional" ? "Working Together" : ctx === "platonic" ? "In Friendship" : "Close Bond";
+
+  const followByContext = {
+    romantic: [
+      (a, b, meta) => `In closeness, {{PERSON_A}}'s ${contextualPlanetRole(a, "romantic")} and {{PERSON_B}}'s ${contextualPlanetRole(b, "romantic")} wake each other up right away. ${meta.plainHint}`,
+      (a, b, meta) => `${meta.plainHint} At home, {{PERSON_A}}'s ${contextualPlanetRole(a, "romantic")} brings warmth directly to {{PERSON_B}}'s ${contextualPlanetRole(b, "romantic")}.`,
+      (a, b, meta) => `Day to day, affectionate trust deepens where {{PERSON_A}}'s ${contextualPlanetRole(a, "romantic")} meets {{PERSON_B}}'s ${contextualPlanetRole(b, "romantic")}. ${meta.plainHint}`,
+      (a, b, meta) => `Evening rhythm and emotional openness grow naturally as {{PERSON_A}}'s ${contextualPlanetRole(a, "romantic")} answers {{PERSON_B}}'s ${contextualPlanetRole(b, "romantic")}.`,
+      (a, b, meta) => `${meta.plainHint} Mutual care stays audible whenever {{PERSON_A}}'s ${contextualPlanetRole(a, "romantic")} pairs with {{PERSON_B}}'s ${contextualPlanetRole(b, "romantic")}.`
+    ],
+    platonic: [
+      (a, b, meta) => `As friends, {{PERSON_A}}'s ${contextualPlanetRole(a, "platonic")} sparks easy candor alongside {{PERSON_B}}'s ${contextualPlanetRole(b, "platonic")}. ${meta.plainHint}`,
+      (a, b, meta) => `${meta.plainHint} Over coffee or late-night talk, {{PERSON_A}}'s ${contextualPlanetRole(a, "platonic")} trades quick insight with {{PERSON_B}}'s ${contextualPlanetRole(b, "platonic")}.`,
+      (a, b, meta) => `Loyalty grows naturally when {{PERSON_A}}'s ${contextualPlanetRole(a, "platonic")} riffs off {{PERSON_B}}'s ${contextualPlanetRole(b, "platonic")} without social stiffness.`,
+      (a, b, meta) => `Shared humor and steady support come alive right where {{PERSON_A}}'s ${contextualPlanetRole(a, "platonic")} backs up {{PERSON_B}}'s ${contextualPlanetRole(b, "platonic")}.`,
+      (a, b, meta) => `${meta.plainHint} Casual hangouts stay authentic because {{PERSON_A}}'s ${contextualPlanetRole(a, "platonic")} gives space to {{PERSON_B}}'s ${contextualPlanetRole(b, "platonic")}.`
+    ],
+    professional: [
+      (a, b, meta) => `On active deliverables, {{PERSON_A}}'s ${contextualPlanetRole(a, "professional")} reinforces {{PERSON_B}}'s ${contextualPlanetRole(b, "professional")} during fast pivots. ${meta.plainHint}`,
+      (a, b, meta) => `${meta.plainHint} In project reviews, {{PERSON_A}}'s ${contextualPlanetRole(a, "professional")} sharpens {{PERSON_B}}'s ${contextualPlanetRole(b, "professional")} into clear next steps.`,
+      (a, b, meta) => `Clear ownership turns {{PERSON_A}}'s ${contextualPlanetRole(a, "professional")} and {{PERSON_B}}'s ${contextualPlanetRole(b, "professional")} into reliable momentum toward deadlines.`,
+      (a, b, meta) => `Under tight schedules, {{PERSON_A}}'s ${contextualPlanetRole(a, "professional")} balances {{PERSON_B}}'s ${contextualPlanetRole(b, "professional")} so key risks stay visible.`,
+      (a, b, meta) => `${meta.plainHint} Shared execution gets sharper when {{PERSON_A}}'s ${contextualPlanetRole(a, "professional")} pairs directly with {{PERSON_B}}'s ${contextualPlanetRole(b, "professional")}.`
+    ]
+  };
 
   synastryBundle.synastryLinks.forEach((link, idx) => {
     const itemA = profileA.items[link.aNode];
@@ -778,58 +835,120 @@ function hydrateCoupleSynastry(profileA, profileB, synastryBundle, relationshipC
       `Across the two charts, {{PERSON_A}}'s ${itemA.name} in ${itemA.signName} connects directly with {{PERSON_B}}'s ${itemB.name} in ${itemB.signName}.`,
       `A tight ${link.aspectType.toLowerCase()} links {{PERSON_A}}'s ${itemA.signName} ${itemA.name} alongside {{PERSON_B}}'s ${itemB.signName} ${itemB.name}.`
     ];
-    const followVariants = [
-      `Together, {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} and {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()} wake each other up immediately. ${meta.plainHint}`,
-      `${meta.plainHint} In everyday life, {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} trades clear signals with {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()}.`,
-      `Day to day, this ties {{PERSON_A}}'s ${itemA.shortRole.toLowerCase()} right into {{PERSON_B}}'s ${itemB.shortRole.toLowerCase()}. ${meta.plainHint}`
-    ];
-
-    link.body = `${leadVariants[idx % leadVariants.length]} ${followVariants[idx % followVariants.length]}`;
+    const followFns = followByContext[ctx];
+    link.body = `${leadVariants[idx % leadVariants.length]} ${followFns[idx % followFns.length](itemA, itemB, meta)}`;
   });
 }
 
-function buildMagiCoupleReadings(profileA, profileB, mc) {
+function buildMagiCoupleReadings(profileA, profileB, mc, relationshipContext = "romantic") {
+  const ctx = relationshipContext === "platonic" || relationshipContext === "professional" ? relationshipContext : "romantic";
   const tokName = raw => String(raw || "")
     .replace(new RegExp(`^${escapeRx(profileA.name)}'s\\b`), "{{PERSON_A}}'s")
     .replace(new RegExp(`^${escapeRx(profileB.name)}'s\\b`), "{{PERSON_B}}'s");
 
   const polyAll = [...(mc.combinedGeoPolygons || []), ...(mc.combinedHelioPolygons || [])];
-  const overview = [
-    `Overlaying {{PERSON_A}} and {{PERSON_B}} under three-degree multi-dimensional geometry surfaces ${mc.chironLinks.length} supportive Chiron ${mc.chironLinks.length === 1 ? "alignment" : "alignments"} and ${polyAll.length} shared symmetrical ${polyAll.length === 1 ? "polygon" : "polygons"}.`,
-    `Cross-chart sky latitudes add ${mc.crossDec.length} north-south ${mc.crossDec.length === 1 ? "connection" : "connections"} while Saturn highlights where explicit communication keeps long-term trust steady.`
-  ];
+  const polyNoun = polyAll.length === 1 ? "polygon" : "polygons";
+  const chironNoun = mc.chironLinks.length === 1 ? "alignment" : "alignments";
+  const latNoun = mc.crossDec.length === 1 ? "connection" : "connections";
+
+  const overview = ctx === "professional"
+    ? [
+        `Overlaying {{PERSON_A}} and {{PERSON_B}} under three-degree multi-dimensional geometry highlights ${mc.chironLinks.length} constructive Chiron ${chironNoun} and ${polyAll.length} combined symmetrical ${polyNoun} built for shared execution.`,
+        `Cross-chart sky latitudes add ${mc.crossDec.length} north-south ${latNoun} while Saturn points to where explicit milestones keep deadlines and accountability steady.`
+      ]
+    : ctx === "platonic"
+      ? [
+          `Overlaying {{PERSON_A}} and {{PERSON_B}} under three-degree multi-dimensional geometry reveals ${mc.chironLinks.length} supportive Chiron ${chironNoun} and ${polyAll.length} shared symmetrical ${polyNoun} behind easy camaraderie.`,
+          `Cross-chart sky latitudes add ${mc.crossDec.length} north-south ${latNoun} while Saturn marks where direct expectations protect long-term friendship.`
+        ]
+      : [
+          `Overlaying {{PERSON_A}} and {{PERSON_B}} under three-degree multi-dimensional geometry surfaces ${mc.chironLinks.length} supportive Chiron ${chironNoun} and ${polyAll.length} shared symmetrical ${polyNoun}.`,
+          `Cross-chart sky latitudes add ${mc.crossDec.length} north-south ${latNoun} while Saturn highlights where explicit communication keeps long-term closeness steady.`
+        ];
+
+  const polyTail = ctx === "professional"
+    ? "locks both collaborators into coordinated project momentum."
+    : ctx === "platonic"
+      ? "keeps shared interests and hangout plans clicking naturally."
+      : "locks both people into coordinated everyday rhythm.";
 
   const polygonCards = polyAll.slice(0, 5).map((p, i) => ({
     id: `couple-poly-${i + 1}`,
     title: `${p.name} (${p.frame === "helio" ? "Sun-Centered" : "Earth-Centered"})`,
     badge: p.shortRole,
     pill: `Avg \u0394 ${p.avgOrb}\u00B0`,
-    body: `${POLYGON_PROSE_BY_KIND[p.patternKind] || "Shared multi-planet symmetry uniting both charts."} Together, ${tokName(p.subtitle)} locks both people into coordinated rhythm.`
+    body: `${POLYGON_PROSE_BY_KIND[p.patternKind] || "Shared multi-planet symmetry uniting both charts."} Together, ${tokName(p.subtitle)} ${polyTail}`
   }));
 
+  const chironBadge = ctx === "professional"
+    ? "Collaborative Trust"
+    : ctx === "platonic"
+      ? "Easy Goodwill"
+      : "Chiron Alignment";
+  const chironCloser = ctx === "professional"
+    ? "mutual respect and constructive candor build steadily across projects."
+    : ctx === "platonic"
+      ? "warm camaraderie and loyal backing show up without forced effort."
+      : "affection and goodwill build without forcing it.";
+
+  const chironContextOverrides = ctx === "professional"
+    ? {
+        venus: "Shared aesthetic judgment and genuine professional goodwill land easily here, making creative collaboration enjoyable.",
+        moon: "Steady emotional poise and mutual respect keep daily teamwork calm even during demanding sprints."
+      }
+    : ctx === "platonic"
+      ? {
+          venus: "Easy camaraderie, shared taste, and genuine appreciation land naturally here, turning time together into lasting loyalty.",
+          moon: "Emotional honesty and dependable care reinforce one another here, making friendship feel relaxed and real."
+        }
+      : {};
+
   const chironCards = (mc.chironLinks || []).slice(0, 6).map((c, i) => {
-    const base = CHIRON_PARTNER_PROSE[c.partnerId] || "Mutual trust and candid warmth land naturally between both charts.";
+    const base = chironContextOverrides[c.partnerId] || CHIRON_PARTNER_PROSE[c.partnerId] || "Mutual trust and candid warmth land naturally between both charts.";
     return {
       id: `couple-chiron-${i + 1}`,
       title: `${tokName(c.chironLabel)} + ${tokName(c.partnerName)}`,
-      badge: c.isExactPrecision ? "Exact Chiron Link" : "Chiron Alignment",
+      badge: c.isExactPrecision ? `Exact ${chironBadge}` : chironBadge,
       pill: `${c.type} \u00B7 ${c.orbText} \u00B7 ${c.dimension}`,
       body: i % 2 === 0
         ? `Linking ${tokName(c.chironLabel)} with ${tokName(c.partnerName)}: ${base.charAt(0).toLowerCase() + base.slice(1)}`
-        : `${base} Between ${tokName(c.chironLabel)} and ${tokName(c.partnerName)}, goodwill builds without forcing it.`
+        : `${base} Between ${tokName(c.chironLabel)} and ${tokName(c.partnerName)}, ${chironCloser}`
     };
   });
 
+  const saturnBadge = ctx === "professional"
+    ? "Accountability Check"
+    : ctx === "platonic"
+      ? "Boundary Check"
+      : "Pacing & Candor Check";
+  const saturnCloser = ctx === "professional"
+    ? "protects clear ownership and fair deadlines."
+    : ctx === "platonic"
+      ? "keeps expectations clean and relaxed."
+      : "protects mutual respect and closeness.";
+
+  const saturnContextOverrides = ctx === "professional"
+    ? {
+        venus: "Shared standards and collaborative trust require clear terms here: stating expectations plainly early prevents silent friction when deadlines tighten.",
+        moon: "Emotional fatigue shows up quickly if unspoken scope creep piles up: flagging workload limits early keeps team trust intact."
+      }
+    : ctx === "platonic"
+      ? {
+          venus: "Diplomacy and shared taste carry real staying power here: naming boundaries plainly early prevents quiet distance during busy months.",
+          moon: "Mood fatigue shows up quickly if unspoken favors or expectations pile up: saying plainly when you need space keeps friendship easy."
+        }
+      : {};
+
   const saturnCards = (mc.saturnChecks || []).slice(0, 5).map((s, i) => {
-    const base = SATURN_PARTNER_PROSE[s.partnerId] || "Clear agreements and fair pacing keep pressure from turning into silent friction.";
+    const base = saturnContextOverrides[s.partnerId] || SATURN_PARTNER_PROSE[s.partnerId] || "Clear agreements and fair pacing keep pressure from turning into silent friction.";
     return {
       id: `couple-saturn-${i + 1}`,
       title: `${tokName(s.saturnLabel)} & ${tokName(s.partnerName)}`,
-      badge: "Pacing & Candor Check",
+      badge: saturnBadge,
       pill: `${s.type} \u00B7 ${s.orbText} \u00B7 ${s.dimension}`,
       body: i % 2 === 0
         ? `Where ${tokName(s.saturnLabel)} meets ${tokName(s.partnerName)}, ${base.charAt(0).toLowerCase() + base.slice(1)}`
-        : `${base} Naming expectations early between ${tokName(s.saturnLabel)} and ${tokName(s.partnerName)} protects mutual respect.`
+        : `${base} Naming expectations early between ${tokName(s.saturnLabel)} and ${tokName(s.partnerName)} ${saturnCloser}`
     };
   });
 
@@ -841,107 +960,170 @@ function buildMagiCoupleReadings(profileA, profileB, mc) {
   };
 }
 
-export function hydrateTransitReadings(transitBundle, profile, otherTransitBundle = null, otherProfile = null) {
+function formatShortMonthDay(iso) {
+  const parts = String(iso || "").split("-").map(Number);
+  if (parts.length !== 3 || !parts[1] || !parts[2]) return iso || "";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${months[(parts[1] - 1) % 12]} ${parts[2]}`;
+}
+
+function buildPlainChapterTitle(hit) {
+  const areaPhrase = PLAIN_TARGET_AREAS[hit?.nId] || "everyday priorities";
+  const titleArea = areaPhrase.replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\bAnd\b/g, "and");
+  const aspectCat = hit?.aspectType === "Conjunction"
+    ? "focus"
+    : ["Trine", "Sextile", "Parallel"].includes(hit?.aspectType)
+      ? "support"
+      : "stretch";
+  const themeVerb = PLAIN_OUTER_THEMES[hit?.tId]?.[aspectCat] || "Long-Range Focus Around";
+  return `${themeVerb} ${titleArea}`;
+}
+
+export function hydrateTransitReadings(transitBundle, profile, otherTransitBundle = null, otherProfile = null, relationshipContext = "romantic") {
   if (!transitBundle) return null;
   const isMagi = profile.effectiveHouseSystem === "magi";
   const lun = transitBundle.lunation;
   const nextLun = lun?.nextLunationSummary;
 
-  const moonSpot = !isMagi && transitBundle.moonHouse
-    ? ` through ${HOUSE_SHORT_SPOTS[transitBundle.moonHouse] || "daily life"}`
+  const moonEl = SIGNS.find(s => s.name === transitBundle.moonSign)?.el || "Earth";
+  const phaseName = String(lun?.phaseName || "");
+  const phaseGroup = phaseName === "New Moon"
+    ? "new"
+    : phaseName === "Full Moon"
+      ? "full"
+      : (phaseName.includes("Waxing") || phaseName === "First Quarter")
+        ? "waxing"
+        : "waning";
+  const tone = PLAIN_MOON_TONE[`${moonEl}_${phaseGroup}`] || PLAIN_MOON_TONE.Earth_waxing;
+
+  transitBundle.dailyHeadline = tone.dailyHeadline;
+  transitBundle.dailyGuidance = {
+    goodFor: tone.goodFor,
+    watchFor: tone.watchFor
+  };
+
+  const spotDesc = !isMagi && transitBundle.moonHouse && HOUSE_SHORT_SPOTS[transitBundle.moonHouse]
+    ? `, especially around ${HOUSE_SHORT_SPOTS[transitBundle.moonHouse]}`
     : "";
-  const rxNote = transitBundle.rxPlanets.length
-    ? `Retrograde motion is currently active for ${transitBundle.rxPlanets.join(", ")}, favoring review and careful follow-through.`
-    : `Every major planet is moving direct today, giving green-light momentum to straightforward plans.`;
   const nextLunNote = nextLun
-    ? ` Next ${nextLun.kind} arrives ${nextLun.dateIso} in ${nextLun.signName}${nextLun.houseShort && !isMagi ? ` (${nextLun.houseShort.toLowerCase()})` : ""}.`
+    ? ` A wider seasonal reset arrives on ${formatShortMonthDay(nextLun.dateIso)}.`
     : "";
+  const rxPlainNote = transitBundle.rxPlanets.length
+    ? "Several background cycles favor reviewing old commitments and finishing loose ends before starting from scratch."
+    : "Background pacing stays clear and forward-moving, supporting direct decisions and straightforward follow-through.";
 
   transitBundle.skySummary = [
-    `Under a ${lun.phaseName} Moon in ${transitBundle.moonSign}${moonSpot}, short-term focus tracks ${SIGNS.find(s => s.name === transitBundle.moonSign)?.el.toLowerCase() || "daily"} instincts.${nextLunNote}`,
-    rxNote
+    `Today favors ${tone.goodFor.toLowerCase()}${spotDesc}.${nextLunNote}`,
+    rxPlainNote
   ];
 
   const transitTargetClosers = [
-    (lead, role, sName, tName, arena) => `${lead} ${role} through ${sName} ${tName}${arena}.`,
-    (lead, role, sName, tName, arena) => `${lead} your ${tName} in ${sName} (${role}${arena}).`,
-    (lead, role, sName, tName, arena) => `With ${tName} placed in ${sName}${arena}, ${lead.charAt(0).toLowerCase() + lead.slice(1)} ${role}.`,
-    (lead, role, sName, tName, arena) => `Touching natal ${tName} (${sName}): ${lead.charAt(0).toLowerCase() + lead.slice(1)} ${role}${arena}.`,
-    (lead, role, sName, tName, arena) => `Across ${sName}, your ${tName} sees ${role} take priority${arena}.`,
-    (lead, role, sName, tName, arena) => `${lead} how ${tName} (${sName}) handles ${role}${arena}.`,
-    (lead, role, sName, tName, arena) => `Around ${role}, ${sName} and natal ${tName} feel this pass directly${arena}.`,
-    (lead, role, sName, tName, arena) => `${lead} everyday choices tied to ${tName} in ${sName}${arena}.`
+    (lead, area, arena) => `${lead} ${area}${arena}.`,
+    (lead, area, arena) => `Attention turns steadily toward ${area}${arena}: ${lead.charAt(0).toLowerCase() + lead.slice(1)} this lane.`,
+    (lead, area, arena) => `In day-to-day ${area}${arena}, ${lead.charAt(0).toLowerCase() + lead.slice(1)} what matters most.`,
+    (lead, area, arena) => `${lead} your ${area}${arena} over this chapter.`,
+    (lead, area, arena) => `Practical choices around ${area}${arena} sit front and center as ${lead.charAt(0).toLowerCase() + lead.slice(1)} them.`,
+    (lead, area, arena) => `Around ${area}${arena}, ${lead.charAt(0).toLowerCase() + lead.slice(1)} your daily routine.`,
+    (lead, area, arena) => `This chapter puts weight on ${area}${arena}, where ${lead.charAt(0).toLowerCase() + lead.slice(1)} steady effort.`,
+    (lead, area, arena) => `Everyday habits tied to ${area}${arena} respond directly as ${lead.charAt(0).toLowerCase() + lead.slice(1)} them.`
   ];
 
   const motionHints = {
     "Building": [
       "Still tightening toward peak strength, so decisions made now carry forward momentum.",
-      "Approaching exact alignment over coming days, making early preparation worthwhile.",
-      "Gathering steam right now rather than fading out.",
-      "Moving closer to exact degree over the days ahead.",
-      "Steadily gaining focus as this pass builds."
+      "Approaching peak focus over coming days, making early preparation worthwhile.",
+      "Gathering steam right now while options stay open.",
+      "Moving closer to full weight over the days ahead.",
+      "Steadily gaining clarity as this chapter builds."
     ],
     "Stationary Peak": [
-      "Hovering nearly motionless at full strength right now, marking a clear turning point.",
-      "Parked right at peak focus this week before gradually shifting gear.",
-      "Holding steady at maximum emphasis, asking for unhurried attention.",
-      "Pausing near exact alignment so key lessons sink in.",
-      "Standing right on the degree with concentrated weight."
+      "Holding near full strength this week, marking a clear turning point.",
+      "Sitting right at peak emphasis before gradually shifting gear.",
+      "Standing at maximum focus and asking for unhurried attention.",
+      "Pausing at peak intensity so key lessons sink in cleanly.",
+      "Holding steady with concentrated weight right now."
     ],
     "Easing": [
-      "Now separating after peak pressure, letting you integrate lessons and clear the desk.",
+      "Now easing past peak pressure, letting you integrate lessons and clear the desk.",
       "Gradually loosening its grip so practical follow-through replaces raw urgency.",
       "Moving past the sharpest point into steadier territory.",
-      "Drifting wider day by day as the dust settles.",
-      "Stepping back from peak intensity so new habits stick."
+      "Settling down day by day as the dust clears.",
+      "Stepping back from peak demand so new habits stick."
     ]
   };
 
-  transitBundle.tier1Chapters.forEach((hit, idx) => {
-    const cleanTargetName = hit.nName.replace(/^Helio\s+/, "").replace(/\s*\([^)]*\)/g, "");
-    const targetItem = hit.dimension === "Heliocentric"
-      ? (profile.helioItems?.[hit.nId] || profile.items?.[hit.nId])
-      : profile.items?.[hit.nId];
-    const targetRole = targetItem?.shortRole?.toLowerCase() || cleanTargetName.toLowerCase();
-    const houseArena = !isMagi && hit.nHouse ? `, ${HOUSE_SHORT_SPOTS[hit.nHouse]}` : "";
+  const ARENA_PREPS = [
+    "especially in",
+    "felt across",
+    "showing up in",
+    "shaping",
+    "centered on",
+    "tied directly to"
+  ];
 
-    const outerLead = TRANSIT_OUTER_PROSE[hit.tId]?.[hit.aspectType] || `Long-range focus gathers around`;
+  transitBundle.tier1Chapters.forEach((hit, idx) => {
+    const areaPhrase = PLAIN_TARGET_AREAS[hit.nId] || "everyday priorities";
+    const houseArena = !isMagi && hit.nHouse && HOUSE_SHORT_SPOTS[hit.nHouse]
+      ? `, ${ARENA_PREPS[idx % ARENA_PREPS.length]} ${HOUSE_SHORT_SPOTS[hit.nHouse]}`
+      : "";
+
+    const outerLead = TRANSIT_OUTER_PROSE[hit.tId]?.[hit.aspectType] || "Long-range focus gathers around";
     const mArr = motionHints[hit.motion] || motionHints.Building;
     const mSentence = mArr[idx % mArr.length];
-    const moonCaveat = hit.approxMoon ? " (Moon timing reflects local noon.)" : "";
+    const moonCaveat = hit.approxMoon ? " (Exact daily timing is approximate without birth time.)" : "";
     const closerFn = transitTargetClosers[idx % transitTargetClosers.length];
+
+    hit.plainTitle = buildPlainChapterTitle(hit);
+    hit.timingBadge = hit.motion === "Stationary Peak"
+      ? "Peak This Week"
+      : hit.motion === "Easing"
+        ? "Easing Out"
+        : hit.nextPeakIso
+          ? `Building \u00B7 Peaks ${formatShortMonthDay(hit.nextPeakIso)}`
+          : "Building";
 
     hit.readingTitle = `${hit.tName} ${hit.aspectType} Natal ${hit.nName}`;
     hit.readingTag = hit.isChironSupport ? "Chiron Opening" : hit.isSaturnCheck ? "Saturn Reality Check" : hit.motion;
     hit.pillCoords = `${hit.dimension} \u00B7 \u0394 ${hit.orbText}${hit.arcSummary ? ` \u00B7 ${hit.arcSummary}` : ""}`;
-    hit.readingBody = `${closerFn(outerLead, targetRole, hit.nSign, cleanTargetName, houseArena)} ${mSentence}${moonCaveat}`;
+    hit.readingBody = `${closerFn(outerLead, areaPhrase, houseArena)} ${mSentence}${moonCaveat}`;
   });
 
   transitBundle.tier2Weather.forEach((hit, idx) => {
-    const cleanTargetName = hit.nName.replace(/^Helio\s+/, "");
-    const targetItem = hit.dimension === "Heliocentric"
-      ? (profile.helioItems?.[hit.nId] || profile.items?.[hit.nId])
-      : profile.items?.[hit.nId];
-    const targetRole = targetItem?.shortRole?.toLowerCase() || cleanTargetName.toLowerCase();
-    const innerLead = TRANSIT_INNER_PROSE[hit.tId] || `${hit.tName} brings brisk short-term motion to`;
+    const areaPhrase = PLAIN_TARGET_AREAS[hit.nId] || "daily rhythm";
+    const titleArea = areaPhrase.replace(/\b[a-z]/g, c => c.toUpperCase()).replace(/\bAnd\b/g, "and");
+    const innerTheme = PLAIN_INNER_THEMES[hit.tId] || "Daily Shift Around";
+    const innerLead = TRANSIT_INNER_PROSE[hit.tId] || "Short-term focus gathers around";
     const mArr = motionHints[hit.motion] || motionHints.Building;
 
+    hit.plainTitle = `${innerTheme} ${titleArea}`;
+    hit.timingBadge = hit.motion === "Stationary Peak"
+      ? "Strongest Today"
+      : hit.motion === "Easing"
+        ? "Fading Out"
+        : "Picking Up";
     hit.readingTitle = `${hit.tName} ${hit.aspectType} Natal ${hit.nName}`;
     hit.readingTag = `${hit.motion} \u00B7 Short-Term`;
     hit.pillCoords = `${hit.dimension} \u00B7 \u0394 ${hit.orbText}`;
-    hit.readingBody = `${innerLead} ${targetRole} via your ${hit.nSign} ${cleanTargetName}. ${mArr[(idx + 1) % mArr.length]}`;
+    hit.readingBody = `${innerLead} ${areaPhrase}. ${mArr[(idx + 1) % mArr.length]}`;
   });
 
   if (otherTransitBundle && otherProfile) {
+    const ctx = relationshipContext === "platonic" || relationshipContext === "professional" ? relationshipContext : "romantic";
     const topA = transitBundle.tier1Chapters[0];
     const topB = otherTransitBundle.tier1Chapters[0];
+    const titleA = topA ? (topA.plainTitle || buildPlainChapterTitle(topA)) : "";
+    const titleB = topB ? (topB.plainTitle || buildPlainChapterTitle(topB)) : "";
     const p1 = topA && topB
-      ? `Right now, {{PERSON_A}} is navigating ${topA.tName} ${topA.aspectType.toLowerCase()} natal ${topA.nName} while {{PERSON_B}} works through ${topB.tName} ${topB.aspectType.toLowerCase()} natal ${topB.nName}.`
-      : `Both charts are moving under the ${lun.phaseName} Moon in ${transitBundle.moonSign} on ${transitBundle.targetDateIso}.`;
-    const p2 = `Comparing active transit chapters side by side shows who is carrying heavier structural load this month and where an unhurried evening together helps most.`;
+      ? `Right now, {{PERSON_A}} is working through ${titleA.toLowerCase()} while {{PERSON_B}} focuses on ${titleB.toLowerCase()}.`
+      : `Both schedules move through a similar seasonal rhythm on ${transitBundle.targetDateIso}.`;
+    const p2 = ctx === "professional"
+      ? `Comparing your active themes side by side shows who is carrying a heavier workload this week so you can trim unnecessary meetings or rebalance deadlines.`
+      : ctx === "platonic"
+        ? `Comparing your active themes side by side shows who is carrying heavier pressure this week and when a low-key check-in or easy hangout lands best.`
+        : `Comparing your active themes side by side shows who is carrying heavier pressure this week and where an unhurried evening together helps most.`;
 
     transitBundle.sharedWeek = {
-      headline: `Shared Sky Weather \u00B7 ${transitBundle.targetDateIso}`,
+      headline: `Shared Weekly Weather \u00B7 ${formatShortMonthDay(transitBundle.targetDateIso)}`,
       paragraphs: [p1, p2],
       topA: transitBundle.tier1Chapters.slice(0, 3),
       topB: otherTransitBundle.tier1Chapters.slice(0, 3)

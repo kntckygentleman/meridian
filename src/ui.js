@@ -28,11 +28,14 @@ import { renderOnboardingScreen, setupOnboardingEvents, startOnboardingFlow } fr
 import {
   PASSPORT_STORAGE_KEY,
   createEmptyProvenance,
+  createSavedPersonRecord,
   hasAtLeastOneActiveMetric,
   loadSavedPassport,
   normalizeRelationshipContext,
   parsePassportBackup,
-  serializePassportBackup
+  removeSavedPerson,
+  serializePassportBackup,
+  upsertSavedPerson
 } from "./passport.js";
 import { ASPECT_META, PLANET_IDS, QUINCUNX_HINT, computeSynastryPairs } from "./patterns.js";
 import {
@@ -55,14 +58,11 @@ import {
   FUNCTION_PAIRS_GUIDE,
   INSTINCT_DRIVE_META,
   INSTINCT_STACKS,
-  JUDGING_FINDER_OPTIONS,
   MBTI_TYPES,
-  PERCEIVING_FINDER_OPTIONS,
   RELATIONSHIP_CONTEXTS,
   SYSTEM_EXPLAINERS,
   WING_HINTS,
-  buildCoupleCognitiveBridge,
-  matchTypesFromFunctionPair
+  buildCoupleCognitiveBridge
 } from "./typology.js";
 import {
   renderConcentricBiWheelSVG,
@@ -247,6 +247,28 @@ function openDetailDrawer({ kicker = "", title = "", metaHtml = "", bodyHtml = "
   _drawerOpen = true;
   closeProfilePopover({ silent: true });
 
+  const savedRosterHtml = (state.savedPeople || []).length > 0
+    ? `<div class="stack-xs">
+        <div class="flex-between">
+          <div class="kicker-upper">Saved People</div>
+          <button type="button" data-action="add-roster-person" class="btn-text-link" style="font-size:0.74rem;">+ Add</button>
+        </div>
+        <div class="roster-chip-wrap">
+          ${state.savedPeople.map(person => {
+            const active = state.mode === "couple" && state.activePersonId === person.id;
+            const ctxLabel = RELATIONSHIP_CONTEXTS[person.relationshipContext]?.label || "Romantic";
+            return `
+              <button type="button" data-action="select-roster-person" data-pid="${escAttr(person.id)}"
+                class="roster-chip ${active ? "active" : ""}">
+                <span>${escHtml(person.input?.label || "Person")}</span>
+                <span class="roster-chip-ctx">${escHtml(ctxLabel)}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      </div>`
+    : "";
+
   root.innerHTML = `
     <div class="drawer-backdrop" data-action="close-detail-drawer"></div>
     <aside class="drawer-sheet" role="dialog" aria-modal="true" aria-labelledby="detailDrawerTitle">
@@ -307,20 +329,91 @@ function recomputeTransitsSync() {
   if (state.mode === "couple" && state.profileB && !state.profileB.isTypologyOnly) {
     state.transitsB = computePersonalTransits(Astronomy, targetDate, state.profileB, appData.chironTable);
     if (state.transitsA) {
-      hydrateTransitReadings(state.transitsA, state.profileA, state.transitsB, state.profileB);
-      hydrateTransitReadings(state.transitsB, state.profileB, state.transitsA, state.profileA);
+      hydrateTransitReadings(state.transitsA, state.profileA, state.transitsB, state.profileB, state.relationshipContext);
+      hydrateTransitReadings(state.transitsB, state.profileB, state.transitsA, state.profileA, state.relationshipContext);
     } else {
-      hydrateTransitReadings(state.transitsB, state.profileB, null, null);
+      hydrateTransitReadings(state.transitsB, state.profileB, null, null, state.relationshipContext);
     }
   } else {
     state.transitsB = null;
     if (state.transitsA) {
-      hydrateTransitReadings(state.transitsA, state.profileA, null, null);
+      hydrateTransitReadings(state.transitsA, state.profileA, null, null, state.relationshipContext);
     }
   }
 }
 
 let activeSynthRunId = 0;
+const _synthCache = new Map();
+
+function profileSynthSignature(p) {
+  if (!p) return "";
+  return [
+    p.utcDate ? p.utcDate.toISOString() : "skip",
+    p.effectiveHouseSystem,
+    p.timeUnknown ? "u" : "k",
+    p.mbti || "",
+    p.ennCore || "",
+    p.ennWing || "",
+    p.instinct || ""
+  ].join("|");
+}
+
+function selectActivePerson(personId, { switchTab = null } = {}) {
+  const person = (state.savedPeople || []).find(p => p.id === personId);
+  if (!person) return false;
+  state.activePersonId = person.id;
+  state.mode = "couple";
+  state.inputB = cloneObj(person.input);
+  state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
+  state.provenanceB = cloneObj(person.provenance || createEmptyProvenance());
+  state.relationshipContext = normalizeRelationshipContext(person.relationshipContext);
+  state.relCrossKeyA = "";
+  state.relCrossKeyB = "";
+  state.activeSlot = "a";
+  if (switchTab) state.tab = switchTab;
+  recomputeAllAndSynthesize({ save: true });
+  return true;
+}
+
+function commitPersonBAndReturnHome({ personId = null, relationshipContext, inputA = null, provenanceA = null, inputB, provenanceB } = {}) {
+  if (!inputB || !hasAtLeastOneActiveMetric(inputB)) return;
+  if (!state.inputA && inputA && hasAtLeastOneActiveMetric(inputA)) {
+    state.inputA = cloneObj(inputA);
+    state.inputA.label = resolveDisplayLabel(state.inputA, "couple", "a");
+    if (provenanceA) state.provenanceA = cloneObj(provenanceA);
+  }
+  const cleanInp = cloneObj(inputB);
+  cleanInp.label = resolveDisplayLabel(cleanInp, "couple", "b");
+  if (state.inputA && !state.inputA.birthSkipped && !cleanInp.birthSkipped) {
+    cleanInp.houseSystem = state.inputA.houseSystem || "placidus";
+  }
+  const relCtx = normalizeRelationshipContext(relationshipContext);
+  const rec = createSavedPersonRecord({
+    id: personId || undefined,
+    input: cleanInp,
+    provenance: provenanceB,
+    relationshipContext: relCtx
+  });
+  const isUpdate = Boolean(personId && (state.savedPeople || []).some(p => p.id === personId));
+  state.savedPeople = upsertSavedPerson(state.savedPeople, rec);
+  state.activePersonId = rec.id;
+  state.viewMode = "almanac";
+  state.modalOpen = false;
+  state.isSamplePreview = false;
+  state.isSharedPreview = false;
+  state.mode = "couple";
+  state.relationshipContext = rec.relationshipContext;
+  state.inputB = cloneObj(rec.input);
+  state.provenanceB = cloneObj(rec.provenance);
+  state.relCrossKeyA = "";
+  state.relCrossKeyB = "";
+  state.activeSlot = "a";
+  state.tab = state.inputA?.birthSkipped ? "wiring" : "wheel";
+  state.selectedId = state.inputA?.houseSystem === "magi" && state.magiFrame === "helio" ? "earth" : "sun";
+  recomputeAllAndSynthesize({ save: true });
+  window.scrollTo({ top: 0, behavior: "auto" });
+  showToast(isUpdate ? `Updated ${rec.input.label}.` : `Saved ${rec.input.label} for Together Mode.`);
+}
 
 function recomputeChartsSync() {
   state.relationshipContext = normalizeRelationshipContext(state.relationshipContext);
@@ -332,7 +425,7 @@ function recomputeChartsSync() {
     }
     state.profileB = buildAstronomicalProfile("b", state.inputB, "couple", appData.chironTable);
     const bothHaveSky = !state.profileA.isTypologyOnly && !state.profileB.isTypologyOnly;
-    state.synastry = bothHaveSky ? computeSynastryPairs(state.profileA, state.profileB) : null;
+    state.synastry = bothHaveSky ? computeSynastryPairs(state.profileA, state.profileB, state.relationshipContext) : null;
     state.magiCouple = bothHaveSky ? buildMagiCoupleAnalysis(state.profileA, state.profileB) : null;
     applyBaselineSynthesis(state.profileA, state.profileB, state.synastry, state.magiCouple, state.relationshipContext);
     applyBaselineSynthesis(state.profileB, state.profileA, null, null, state.relationshipContext);
@@ -394,15 +487,41 @@ async function recomputeAllAndSynthesize({ save = true } = {}) {
     return;
   }
 
+  const sigA = profileSynthSignature(state.profileA);
+  const sigB = state.profileB ? profileSynthSignature(state.profileB) : "";
+  const keyA = `p:${sigA}`;
+  const keyB = sigB ? `p:${sigB}` : "";
+  const keyC = sigB ? `c:${sigA}:${sigB}:${state.relationshipContext}` : "";
+
+  if (state.mode === "solo" && _synthCache.has(keyA)) {
+    activeSynthRunId++;
+    mergeAiPortraitData(state.profileA, _synthCache.get(keyA));
+    state.synthStatus = "ai_live";
+    renderAll();
+    return;
+  }
+  if (state.mode === "couple" && _synthCache.has(keyA) && _synthCache.has(keyB) && _synthCache.has(keyC)) {
+    activeSynthRunId++;
+    mergeAiPortraitData(state.profileA, _synthCache.get(keyA));
+    mergeAiPortraitData(state.profileB, _synthCache.get(keyB));
+    mergeAiCoupleData(state.profileA, state.profileB, state.synastry, _synthCache.get(keyC), state.magiCouple);
+    state.synthStatus = "ai_live";
+    renderAll();
+    return;
+  }
+
   const runId = ++activeSynthRunId;
   state.synthStatus = "weaving";
   renderAll();
 
   try {
     if (state.mode === "solo") {
-      const resA = await fetchPortraitSynthesis(state.profileA);
+      const resA = _synthCache.has(keyA)
+        ? { ok: true, data: _synthCache.get(keyA) }
+        : await fetchPortraitSynthesis(state.profileA);
       if (runId !== activeSynthRunId) return;
       if (resA.ok && resA.data) {
+        _synthCache.set(keyA, resA.data);
         mergeAiPortraitData(state.profileA, resA.data);
         state.synthStatus = "ai_live";
       } else {
@@ -410,21 +529,24 @@ async function recomputeAllAndSynthesize({ save = true } = {}) {
       }
     } else {
       const [resA, resB, resC] = await Promise.all([
-        fetchPortraitSynthesis(state.profileA),
-        fetchPortraitSynthesis(state.profileB),
-        fetchCoupleSynthesis(state.profileA, state.profileB, state.synastry, state.magiCouple, state.relationshipContext)
+        _synthCache.has(keyA) ? Promise.resolve({ ok: true, data: _synthCache.get(keyA) }) : fetchPortraitSynthesis(state.profileA),
+        _synthCache.has(keyB) ? Promise.resolve({ ok: true, data: _synthCache.get(keyB) }) : fetchPortraitSynthesis(state.profileB),
+        _synthCache.has(keyC) ? Promise.resolve({ ok: true, data: _synthCache.get(keyC) }) : fetchCoupleSynthesis(state.profileA, state.profileB, state.synastry, state.magiCouple, state.relationshipContext)
       ]);
       if (runId !== activeSynthRunId) return;
       let anyAi = false;
       if (resA.ok && resA.data) {
+        _synthCache.set(keyA, resA.data);
         mergeAiPortraitData(state.profileA, resA.data);
         anyAi = true;
       }
       if (resB.ok && resB.data) {
+        _synthCache.set(keyB, resB.data);
         mergeAiPortraitData(state.profileB, resB.data);
         anyAi = true;
       }
       if (resC.ok && resC.data) {
+        _synthCache.set(keyC, resC.data);
         mergeAiCoupleData(state.profileA, state.profileB, state.synastry, resC.data, state.magiCouple);
         anyAi = true;
       }
@@ -538,6 +660,28 @@ function renderProfilePopoverContent() {
       </div>`
     : "";
 
+  const savedRosterHtml = (state.savedPeople || []).length > 0
+    ? `<div class="stack-xs">
+        <div class="flex-between">
+          <div class="kicker-upper">Saved People</div>
+          <button type="button" data-action="add-roster-person" class="btn-text-link" style="font-size:0.74rem;">+ Add</button>
+        </div>
+        <div class="roster-chip-wrap">
+          ${state.savedPeople.map(person => {
+            const active = state.mode === "couple" && state.activePersonId === person.id;
+            const ctxLabel = RELATIONSHIP_CONTEXTS[person.relationshipContext]?.label || "Romantic";
+            return `
+              <button type="button" data-action="select-roster-person" data-pid="${escAttr(person.id)}"
+                class="roster-chip ${active ? "active" : ""}">
+                <span>${escHtml(person.input?.label || "Person")}</span>
+                <span class="roster-chip-ctx">${escHtml(ctxLabel)}</span>
+              </button>
+            `;
+          }).join("")}
+        </div>
+      </div>`
+    : "";
+
   root.innerHTML = `
     <div class="popover-scrim" data-action="close-profile-popover"></div>
     <div class="profile-popover-panel stack-md" role="dialog" aria-modal="false" aria-label="Profile & Chart Controls">
@@ -579,6 +723,7 @@ function renderProfilePopoverContent() {
           </div>
         </div>
         ${personSwitchHtml}
+        ${savedRosterHtml}
       </div>
 
       <div class="divider-top flex-between">
@@ -696,8 +841,8 @@ function renderHeader() {
     : [
         { id: "wheel", desktopLabel: "Chart", mobileLabel: "Chart" },
         { id: "wiring", desktopLabel: "Systems & Mind", mobileLabel: "Systems" },
-        { id: "transits", desktopLabel: "Sky & Transits", mobileLabel: "Sky" },
-        { id: "houses", desktopLabel: isMagi ? "3D Sky & Helio" : "Houses", mobileLabel: isMagi ? "3D Sky" : "Houses" },
+        { id: "transits", desktopLabel: "Sky", mobileLabel: "Sky" },
+        { id: "houses", desktopLabel: isMagi ? "3D Geometry" : "Houses", mobileLabel: isMagi ? "3D Geo" : "Houses" },
         { id: "synastry", desktopLabel: "Together", mobileLabel: "Together" }
       ];
 
@@ -1700,13 +1845,24 @@ function openTransitChapterDrawer(idx, triggerEl) {
   const hit = (activeTr?.tier1Chapters || [])[idx];
   if (!hit) return;
 
+  const bodyHtml = `
+    <div class="reading-prose"><p>${escHtml(hit.readingBody)}</p></div>
+    <details class="tech-astro-details">
+      <summary>Technical Astrology Details</summary>
+      <div class="tech-astro-details-body">
+        <div><strong>Aspect:</strong> ${escHtml(hit.readingTitle)}</div>
+        <div><strong>Coordinates:</strong> ${escHtml(hit.pillCoords)}</div>
+      </div>
+    </details>
+  `;
+
   openDetailDrawer({
-    kicker: hit.readingTag || "Long-Range Chapter",
-    title: hit.readingTitle,
-    metaHtml: escHtml(hit.pillCoords),
-    bodyHtml: `<div class="reading-prose"><p>${escHtml(hit.readingBody)}</p></div>`,
+    kicker: hit.timingBadge || "Active Chapter",
+    title: hit.plainTitle || hit.readingTitle,
+    metaHtml: hit.nextPeakIso ? `Peak date: ${escHtml(hit.nextPeakIso)}` : "Active cycle",
+    bodyHtml,
     footerHtml: hit.nextPeakIso
-      ? `<button type="button" data-action="jump-transit-date-drawer" data-date="${escAttr(hit.nextPeakIso)}" class="btn-primary">Jump Sky to Peak (${escHtml(hit.nextPeakIso)}) &rarr;</button>`
+      ? `<button type="button" data-action="jump-transit-date-drawer" data-date="${escAttr(hit.nextPeakIso)}" class="btn-primary">Preview Peak Date (${escHtml(hit.nextPeakIso)}) &rarr;</button>`
       : "",
     triggerEl
   });
@@ -1747,12 +1903,14 @@ function renderTransitsDynamicInner() {
               ${col.list.length
                 ? col.list.map(h => `
                     <div class="chapter-row stack-xs">
-                      <strong style="font-size:0.94rem;">${escHtml(h.readingTitle)}</strong>
-                      <div class="meta-line" style="font-size:0.77rem;">${escHtml(h.readingTag)} \u00B7 ${escHtml(h.pillCoords)}</div>
+                      <div class="flex-between">
+                        <strong style="font-size:0.94rem;">${escHtml(h.plainTitle || h.readingTitle)}</strong>
+                        <span class="tag-badge">${escHtml(h.timingBadge || h.readingTag)}</span>
+                      </div>
                       <div class="reading-prose" style="font-size:0.93rem;"><p>${interp(h.readingBody)}</p></div>
                     </div>
                   `).join("")
-                : `<p class="meta-line">Quiet outer-planet week; switch to an individual person for daily inner-planet weather.</p>`}
+                : `<p class="meta-line">Quiet long-range week. Switch to an individual person for daily short-term shifts.</p>`}
             </div>
           `).join("")}
         </section>
@@ -1788,42 +1946,56 @@ function renderTransitsDynamicInner() {
   const renderChapterRow = (hit, idx) => `
     <button type="button" data-action="open-transit-drawer" data-idx="${idx}" class="tactile-row stagger-item" style="--stagger-i:${Math.min(idx, 6)};">
       <div class="flex-between" style="width:100%;">
-        <strong class="editorial-serif" style="font-size:1.12rem;">${escHtml(hit.readingTitle)}</strong>
-        <span class="tag-badge tag-accent">${escHtml(hit.readingTag)}</span>
+        <strong class="editorial-serif" style="font-size:1.12rem;">${escHtml(hit.plainTitle || hit.readingTitle)}</strong>
+        <span class="tag-badge tag-accent">${escHtml(hit.timingBadge || hit.readingTag)}</span>
       </div>
-      <div class="meta-line" style="font-size:0.79rem;">${escHtml(hit.pillCoords)}</div>
       <div style="font-size:0.9rem;color:var(--ink-muted);line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">
         ${escHtml(hit.readingBody)}
       </div>
-      <span class="btn-text-link" style="font-size:0.78rem;">Read chapter &rarr;</span>
+      <span class="btn-text-link" style="font-size:0.78rem;">Read details &rarr;</span>
     </button>
   `;
 
+  const techBodyList = Object.values(activeTr.skyGeo || {})
+    .map(b => `${b.name}: ${b.signLabel}${b.rx ? " (Rx)" : ""}`)
+    .join(" \u00B7 ");
+
   return `
     <div class="editorial-flow">
-      <!-- Focal Point: Today's Sky -->
+      <!-- Focal Point: Plain-Language Daily Theme -->
       <section class="editorial-canvas-band stack-sm">
         <div class="flex-between">
-          <div style="font-size:0.94rem;font-weight:600;color:var(--accent);">
-            ${lun.phaseGlyph} ${escHtml(lun.phaseName)} \u00B7 Moon in ${escHtml(activeTr.moonSign)}
-          </div>
+          <div class="kicker-upper" style="color:var(--accent);">Today's Rhythm</div>
           <div class="meta-line" style="font-size:0.78rem;">
-            ${lun.nextNewIso ? `<button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextNewIso)}" class="btn-text-link" style="font-size:0.78rem;">New Moon ${escHtml(lun.nextNewIso)}</button>` : ""}
-            ${lun.nextNewIso && lun.nextFullIso ? " \u00B7 " : ""}
-            ${lun.nextFullIso ? `<button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextFullIso)}" class="btn-text-link" style="font-size:0.78rem;">Full Moon ${escHtml(lun.nextFullIso)}</button>` : ""}
+            ${lun.phaseGlyph} ${escHtml(lun.phaseName)} in ${escHtml(activeTr.moonSign)}
+            ${lun.nextNewIso ? ` \u00B7 <button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextNewIso)}" class="btn-text-link" style="font-size:0.78rem;">New Moon ${escHtml(lun.nextNewIso)}</button>` : ""}
+            ${lun.nextFullIso ? ` \u00B7 <button type="button" data-action="jump-transit-date" data-date="${escAttr(lun.nextFullIso)}" class="btn-text-link" style="font-size:0.78rem;">Full Moon ${escHtml(lun.nextFullIso)}</button>` : ""}
           </div>
         </div>
+        <h3 class="editorial-section-title editorial-serif" style="margin:0;">${escHtml(activeTr.dailyHeadline || "Today's Pace")}</h3>
         <div class="reading-prose">
           ${(activeTr.skySummary || []).map(p => `<p>${escHtml(p)}</p>`).join("")}
         </div>
+        ${activeTr.dailyGuidance
+          ? `<div class="sky-guidance-strip">
+              <div class="sky-guidance-pill">
+                <span class="kicker-upper" style="color:var(--earth);">Good For</span>
+                <span>${escHtml(activeTr.dailyGuidance.goodFor)}</span>
+              </div>
+              <div class="sky-guidance-pill">
+                <span class="kicker-upper" style="color:var(--fire);">Watch For</span>
+                <span>${escHtml(activeTr.dailyGuidance.watchFor)}</span>
+              </div>
+            </div>`
+          : ""}
       </section>
 
       <!-- Six-Month Chapter Timeline -->
       <section class="editorial-rule stack-sm">
         <div>
-          <div class="kicker-upper">Six-Month Horizon</div>
-          <h3 class="editorial-section-title editorial-serif">Exact Peaks &amp; Retrograde Passes</h3>
-          <p class="subtitle-muted" style="font-size:0.82rem;">Click any diamond marker to move the reading directly to that peak date.</p>
+          <div class="kicker-upper">Next 6 Months at a Glance</div>
+          <h3 class="editorial-section-title editorial-serif">Active Chapters &amp; Turning Points</h3>
+          <p class="subtitle-muted" style="font-size:0.82rem;">Each bar marks when a longer life theme is active. Tap any peak diamond to jump straight to that date.</p>
         </div>
         <div id="timelineStage" style="position:relative;margin-top:8px;">
           ${renderTransitTimelineSVG(activeTr.chapterArcs, { targetDateIso: activeTr.targetDateIso, centerDate })}
@@ -1834,54 +2006,59 @@ function renderTransitsDynamicInner() {
       <section class="editorial-rule stack-sm">
         <div class="flex-between">
           <div>
-            <div class="kicker-upper" style="color:var(--accent);">Long-Range Chapters</div>
-            <h3 class="editorial-section-title editorial-serif">Outer Planets &amp; Chiron</h3>
+            <div class="kicker-upper" style="color:var(--accent);">What's Active Right Now</div>
+            <h3 class="editorial-section-title editorial-serif">Longer Life Themes</h3>
           </div>
-          <span class="meta-line" style="font-size:0.78rem;">${activeProf.effectiveHouseSystem === "magi" ? "Magi 3D + Helio" : activeProf.effectiveHouseSystem}</span>
         </div>
 
         ${tier1Primary.length
           ? `<div>${tier1Primary.map((hit, idx) => renderChapterRow(hit, idx)).join("")}</div>`
-          : `<p class="meta-line">No tight outer-planet crossings on this exact date. Use the timeline above to jump to the next peak.</p>`}
+          : `<p class="meta-line">No major long-range crossings peak on this exact date. Tap a diamond on the timeline above to preview the next turning point.</p>`}
 
         ${tier1Overflow.length
           ? renderGridDrawer({
               id: "transits-more-chapters",
-              title: `More active chapters (${tier1Overflow.length})`,
+              title: `More active themes (${tier1Overflow.length})`,
               bodyHtml: `<div>${tier1Overflow.map((hit, i) => renderChapterRow(hit, i + 4)).join("")}</div>`
             })
           : ""}
       </section>
 
-      <!-- Secondary Drawers: Short-Term Weather & Sky-to-Natal Bi-Wheel -->
+      <!-- Secondary Drawers: Short-Term Shifts & Opt-In Technical Sky Data -->
       <section class="stack-sm">
         ${renderGridDrawer({
           id: "transits-weather",
-          title: "Short-Term Daily Weather",
-          subtitle: "Sun, Mercury, Venus & Mars",
+          title: "This Week's Quick Shifts",
+          subtitle: "Short-term mood, conversation, and energy waves",
           badge: activeTr.tier2Weather.length ? `${activeTr.tier2Weather.length}` : "Quiet",
           surface: true,
           bodyHtml: activeTr.tier2Weather.length
             ? `<div class="cards-grid-2">
                 ${activeTr.tier2Weather.slice(0, 4).map(hit => `
                   <div class="stack-xs" style="padding:6px 2px;">
-                    <strong style="font-size:0.93rem;">${escHtml(hit.readingTitle)}</strong>
-                    <div class="meta-line" style="font-size:0.76rem;">${escHtml(hit.motion)} \u00B7 ${escHtml(hit.pillCoords)}</div>
+                    <div class="flex-between">
+                      <strong style="font-size:0.93rem;">${escHtml(hit.plainTitle || hit.readingTitle)}</strong>
+                      <span class="tag-badge">${escHtml(hit.timingBadge || hit.motion)}</span>
+                    </div>
                     <div class="reading-prose" style="font-size:0.91rem;"><p>${escHtml(hit.readingBody)}</p></div>
+                    <div class="meta-line" style="font-size:0.72rem;">${escHtml(hit.readingTitle)} \u00B7 ${escHtml(hit.pillCoords)}</div>
                   </div>
                 `).join("")}
               </div>`
-            : `<p class="meta-line">Inner planets are moving between major natal degrees today.</p>`
+            : `<p class="meta-line">Fast-moving daily angles are quiet right now.</p>`
         })}
 
         ${renderGridDrawer({
           id: "transits-biwheel",
-          title: `Sky-to-Natal Concentric Wheel (${activeTr.targetDateIso})`,
-          subtitle: "Compare live transiting positions around your natal chart",
+          title: `Technical Sky Chart & Live Positions (${activeTr.targetDateIso})`,
+          subtitle: "Degrees, aspects, retrograde flags, and concentric wheel for astrology readers",
           surface: true,
-          bodyHtml: `<div id="wheelStage" style="position:relative;margin-top:8px;">
-            ${biWheelSvg}
-            <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+          bodyHtml: `<div class="stack-md">
+            <div class="meta-line" style="font-size:0.76rem;line-height:1.55;">${escHtml(techBodyList)}</div>
+            <div id="wheelStage" style="position:relative;margin-top:4px;">
+              ${biWheelSvg}
+              <div id="wheelTooltip" class="wheel-tooltip" aria-hidden="true"></div>
+            </div>
           </div>`
         })}
       </section>
@@ -1900,8 +2077,8 @@ function renderTransitsTab() {
         <button type="button" data-action="set-transit-slot" data-slot="shared" class="seg-clean-btn ${state.transitCoupleSlot === "shared" ? "active" : ""}">Shared</button>
       </div>`
     : `<div>
-        <div class="kicker-upper" style="color:var(--accent);">Sky &amp; Timing</div>
-        <h2 class="editorial-title-lg editorial-serif">${escHtml(activeProf.name)}'s Transits</h2>
+        <div class="kicker-upper" style="color:var(--accent);">Live Sky</div>
+        <h2 class="editorial-title-lg editorial-serif">${escHtml(activeProf.name)}'s Sky</h2>
       </div>`;
 
   const scrubberHtml = `
@@ -2032,10 +2209,13 @@ function renderDeclinationsAndHelioTab(profile) {
       <section class="editorial-hero stack-md">
         <div class="flex-between">
           <div>
-            <div class="kicker-upper" style="color:var(--accent);">Magi 3D &amp; Helio Geometry</div>
-            <h2 class="editorial-title-lg editorial-serif">${escHtml(profile.name)}: Declinations &amp; Sun-Centered Sky</h2>
+            <div class="kicker-upper" style="color:var(--accent);">3D Geometry &amp; Sun-Centered View</div>
+            <h2 class="editorial-title-lg editorial-serif">${escHtml(profile.name)}: Vertical Sky &amp; Practical Footing</h2>
           </div>
-          <button type="button" data-action="open-helio-wheel" class="btn-quiet">Open Helio Wheel &rarr;</button>
+          <button type="button" data-action="open-helio-wheel" class="btn-quiet">Open Sun-Centered Wheel &rarr;</button>
+        </div>
+        <div class="quiet-note">
+          Vertical sky alignments track planets traveling at the same height north or south of the equator, while the Sun-centered view shows where practical grounding meets everyday action.
         </div>
         ${profile.magi?.moonApproxNote
           ? `<div class="quiet-note">${escHtml(profile.magi.moonApproxNote)}</div>`
@@ -2195,20 +2375,59 @@ function renderRelCrossResultHtml(pA, pB) {
   `;
 }
 
+function renderRosterBarHtml(activePersonId) {
+  const people = state.savedPeople || [];
+  const activePerson = people.find(p => p.id === activePersonId) || null;
+  return `
+    <section class="roster-bar">
+      <div class="roster-bar-head">
+        <div class="kicker-upper" style="color:var(--accent);">Saved People (${people.length})</div>
+        <div class="flex-wrap-gap" style="gap:8px;">
+          ${activePerson
+            ? `<button type="button" data-action="edit-roster-person" data-pid="${escAttr(activePerson.id)}" class="btn-text-link" style="font-size:0.76rem;">Edit ${escHtml(activePerson.input?.label || "Person")}</button>
+               <button type="button" data-action="remove-roster-person" data-pid="${escAttr(activePerson.id)}" class="btn-text-link" style="font-size:0.76rem;color:var(--fire);">Remove</button>`
+            : ""}
+          <button type="button" data-action="add-roster-person" class="btn-quiet-sm" style="min-height:30px;padding:4px 12px;font-size:0.76rem;">+ Add Person</button>
+        </div>
+      </div>
+      ${people.length
+        ? `<div class="roster-chip-wrap" role="group" aria-label="Saved People Roster">
+            ${people.map(person => {
+              const isSelected = state.mode === "couple" && person.id === activePersonId;
+              const ctxId = normalizeRelationshipContext(person.relationshipContext);
+              const ctxLabel = RELATIONSHIP_CONTEXTS[ctxId]?.label || "Romantic";
+              return `
+                <button type="button" data-action="select-roster-person" data-pid="${escAttr(person.id)}" data-ctx="${escAttr(ctxId)}"
+                  class="roster-chip ${isSelected ? "active" : ""}">
+                  <span>${escHtml(person.input?.label || "Person")}</span>
+                  <span class="roster-chip-ctx">${escHtml(ctxLabel)}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>`
+        : ""}
+    </section>
+  `;
+}
+
 function renderSynastryTab() {
   const pA = state.profileA;
   const pB = state.profileB;
+  const people = state.savedPeople || [];
   if (!pB) {
     return `
-      <div class="editorial-wrap">
+      <div class="editorial-wrap editorial-flow">
+        ${people.length ? renderRosterBarHtml(state.activePersonId) : ""}
         <section class="together-invite-stage">
           <div class="kicker-upper" style="color:var(--accent);">Together Mode</div>
-          <h2 class="editorial-title-lg editorial-serif" style="margin:0;">Compare Two Profiles</h2>
+          <h2 class="editorial-title-lg editorial-serif" style="margin:0;">${people.length ? "Pick Someone to Compare" : "Compare Two Profiles"}</h2>
           <p class="subtitle-muted" style="max-width:44ch;">
-            Walk through the same quick one-question setup for a partner, friend, or collaborator to unlock cross-system chemistry, communication translation, and shared transits.
+            ${people.length
+              ? "Tap any saved person above to compare immediately, or add someone new."
+              : "Add a partner, friend, or collaborator with birth info or known personality types to unlock cross-system chemistry, communication translation, and shared timing."}
           </p>
           <button type="button" data-action="start-together-onboarding" class="btn-primary" style="min-height:46px;padding:10px 22px;margin-top:6px;">
-            Start Together Setup &rarr;
+            ${people.length ? "+ Add Another Person" : "Add a Person"} &rarr;
           </button>
         </section>
       </div>
@@ -2218,23 +2437,24 @@ function renderSynastryTab() {
   const isMagi = pA.effectiveHouseSystem === "magi";
   const interp = txt => escHtml(canonicalInterp(txt));
   const rm = pA.relationshipMultisystem;
-  const ctxMeta = RELATIONSHIP_CONTEXTS[normalizeRelationshipContext(state.relationshipContext)];
+  const ctxId = normalizeRelationshipContext(state.relationshipContext);
+  const ctxMeta = RELATIONSHIP_CONTEXTS[ctxId];
   const traitsA = listProfileActiveTraits(pA);
   const traitsB = listProfileActiveTraits(pB);
-  const cogBridge = rm?.cogBridge || buildCoupleCognitiveBridge(pA.mbti, pB.mbti, pA.name, pB.name, state.relationshipContext);
+  const cogBridge = rm?.cogBridge || buildCoupleCognitiveBridge(pA.mbti, pB.mbti, pA.name, pB.name, ctxId);
 
   const lensBarHtml = `
     <section class="editorial-hero stack-md">
       <div class="flex-between">
         <div>
-          <div class="kicker-upper" style="color:var(--accent);">Relationship Portrait</div>
+          <div class="kicker-upper rel-kicker">${escHtml(ctxMeta.heroKicker || "Relationship Portrait")}</div>
           <h2 class="editorial-title-lg editorial-serif">${escHtml(pA.name)} &amp; ${escHtml(pB.name)}</h2>
           <p class="subtitle-muted">${escHtml(ctxMeta.focusHint)}</p>
         </div>
         <div class="seg-clean" role="group" aria-label="Relationship Lens">
           ${Object.values(RELATIONSHIP_CONTEXTS).map(rc => `
             <button type="button" data-action="set-rel-context" data-ctx="${rc.id}"
-              class="seg-clean-btn ${state.relationshipContext === rc.id ? "active" : ""}">
+              class="seg-clean-btn ${ctxId === rc.id ? "active" : ""}">
               ${escHtml(rc.label)}
             </button>
           `).join("")}
@@ -2252,7 +2472,7 @@ function renderSynastryTab() {
             ${rm.takeaways.map((t, i) => `
               <div class="stagger-item stack-xs" style="--stagger-i:${Math.min(i, 6)};">
                 <div class="flex-between">
-                  <span class="kicker-upper" style="color:var(--accent);">${escHtml(t.num)}</span>
+                  <span class="kicker-upper rel-kicker">${escHtml(t.num)}</span>
                   <span class="tag-badge">${escHtml(t.badge)}</span>
                 </div>
                 <strong class="editorial-serif" style="font-size:1.08rem;">${escHtml(t.title)}</strong>
@@ -2268,9 +2488,9 @@ function renderSynastryTab() {
     ? `<section id="relCrossLab" class="editorial-rule stack-md">
         <div class="flex-between">
           <div>
-            <div class="kicker-upper" style="color:var(--air);">Interactive Cross-Reference Explorer</div>
-            <h3 class="editorial-section-title editorial-serif">Compare Any Two Traits</h3>
-            <p class="subtitle-muted">Pick a curated comparison or select one trait from ${escHtml(pA.name)} and one from ${escHtml(pB.name)}.</p>
+            <div class="kicker-upper rel-kicker">Interactive Cross-Reference Explorer</div>
+            <h3 class="editorial-section-title editorial-serif">${escHtml(ctxMeta.crossLabTitle || "Compare Any Two Traits")}</h3>
+            <p class="subtitle-muted">${escHtml(ctxMeta.crossLabHint || `Pick a curated comparison or select one trait from ${pA.name} and one from ${pB.name}.`)}</p>
           </div>
           <button type="button" data-action="open-modal" class="btn-quiet-sm">Edit People</button>
         </div>
@@ -2324,7 +2544,7 @@ function renderSynastryTab() {
   const cogBridgeDrawer = cogBridge
     ? renderGridDrawer({
         id: "rel-cog-bridge",
-        title: `Mind \u00D7 Mind Translation (${pA.mbti} & ${pB.mbti})`,
+        title: `${ctxMeta.mindDrawerTitle || "Mind \u00D7 Mind Translation"} (${pA.mbti} & ${pB.mbti})`,
         subtitle: `${cogBridge.sharedFunctions.length} shared cognitive tools`,
         surface: true,
         bodyHtml: `<div class="stack-md">
@@ -2349,7 +2569,7 @@ function renderSynastryTab() {
   const driveAndInstDrawer = (rm?.driveSection || rm?.instinctSection)
     ? renderGridDrawer({
         id: "rel-drive-inst",
-        title: "Drive & Everyday Priorities Comparison",
+        title: ctxMeta.driveDrawerTitle || "Drive & Everyday Priorities Comparison",
         subtitle: [rm.driveSection?.headline, rm.instinctSection?.headline].filter(Boolean).join(" \u00B7 "),
         surface: true,
         bodyHtml: `<div class="${rm.driveSection && rm.instinctSection ? "cards-grid-2" : "stack-md"}">
@@ -2419,7 +2639,7 @@ function renderSynastryTab() {
           ${mr.saturnCards.map(c => `
             <div class="chapter-row stack-xs">
               <strong style="font-size:0.96rem;">${interp(c.title)}</strong>
-              <div class="meta-line" style="font-size:0.77rem;">Pacing Check \u00B7 ${escHtml(c.pill)}</div>
+              <div class="meta-line" style="font-size:0.77rem;">${escHtml(c.badge || "Pacing Check")} \u00B7 ${escHtml(c.pill)}</div>
               <div class="reading-prose" style="font-size:0.94rem;"><p>${interp(c.body)}</p></div>
             </div>
           `).join("")}
@@ -2428,8 +2648,8 @@ function renderSynastryTab() {
       skyDrawersHtml = `
         ${renderGridDrawer({
           id: "rel-sky-magi",
-          title: "Sky \u00D7 Sky \u00B7 Magi Combined Geometry",
-          subtitle: "Warmth, recognition, and shared symmetry",
+          title: ctxMeta.magiDrawerTitle || "Sky \u00D7 Sky \u00B7 Magi Combined Geometry",
+          subtitle: ctxMeta.magiDrawerSubtitle || "Warmth, recognition, and shared symmetry",
           badge: `${mr.chironCards.length + mr.polygonCards.length + mr.saturnCards.length}`,
           surface: true,
           bodyHtml: allMagiBody
@@ -2449,8 +2669,8 @@ function renderSynastryTab() {
       skyDrawersHtml = links.length
         ? `${renderGridDrawer({
             id: "rel-sky-aspects",
-            title: "Sky \u00D7 Sky \u00B7 Cross-Chart Connections",
-            subtitle: "Five key geometric links between both charts",
+            title: ctxMeta.skyDrawerTitle || "Sky \u00D7 Sky \u00B7 Cross-Chart Connections",
+            subtitle: ctxMeta.skyDrawerSubtitle || "Five key geometric links between both charts",
             badge: `${links.length}`,
             surface: true,
             bodyHtml: `<div>
@@ -2486,14 +2706,20 @@ function renderSynastryTab() {
     }
   }
 
+  const drawerMap = {
+    sky: skyDrawersHtml,
+    drive: driveAndInstDrawer,
+    mind: cogBridgeDrawer
+  };
+  const orderedDrawersHtml = (ctxMeta.drawerOrder || ["sky", "drive", "mind"]).map(k => drawerMap[k] || "").join("");
+
   return `
-    <div class="editorial-wrap editorial-flow">
+    <div class="editorial-wrap editorial-flow together-stage" data-rel-context="${escAttr(ctxId)}">
+      ${renderRosterBarHtml(state.activePersonId)}
       ${lensBarHtml}
       ${crossLabHtml}
       <section class="stack-sm">
-        ${cogBridgeDrawer}
-        ${driveAndInstDrawer}
-        ${skyDrawersHtml}
+        ${orderedDrawersHtml}
       </section>
     </div>
   `;
@@ -2559,7 +2785,7 @@ function attachWheelTooltips() {
 // Setup Modal: Calm 3-Section Rhythm, Lazy 32,500-City Search, Plain-English Timezones
 // ============================================================================
 
-function openSetupModal({ forceMode = null, forceSlot = null, openFinder = false } = {}) {
+function openSetupModal({ forceMode = null, forceSlot = null } = {}) {
   closeProfilePopover({ silent: true });
   closeDetailDrawer();
   state.modalOpen = true;
@@ -2567,10 +2793,21 @@ function openSetupModal({ forceMode = null, forceSlot = null, openFinder = false
   state.showManualTzOverride = false;
   state.modalMode = forceMode || state.mode;
   state.modalSlot = forceSlot || (state.modalMode === "couple" ? state.activeSlot : "a");
-  if (openFinder) state.showMbtiHelper = true;
 
   state.draftA = state.inputA ? cloneObj(state.inputA) : cleanBlankDraft();
-  state.draftB = state.inputB ? cloneObj(state.inputB) : cleanBlankDraft();
+  state.modalPersonId = state.activePersonId || null;
+  state.modalRelationshipContext = normalizeRelationshipContext(state.relationshipContext);
+  state.modalProvB = cloneObj(state.provenanceB || createEmptyProvenance());
+  const activePerson = (state.savedPeople || []).find(p => p.id === state.modalPersonId);
+  if (state.inputB) {
+    state.draftB = cloneObj(state.inputB);
+  } else if (activePerson) {
+    state.draftB = cloneObj(activePerson.input);
+    state.modalProvB = cloneObj(activePerson.provenance || createEmptyProvenance());
+    state.modalRelationshipContext = normalizeRelationshipContext(activePerson.relationshipContext);
+  } else {
+    state.draftB = cleanBlankDraft();
+  }
 
   renderSetupModal();
 
@@ -2765,10 +3002,13 @@ function refreshModalDynamicState() {
     timeEl.style.opacity = d.timeUnknown ? "0.45" : "1";
   }
   if (timeHint) {
+    const effectiveHouseSys = state.modalMode === "couple" && state.modalSlot === "b"
+      ? (state.draftA?.houseSystem || state.inputA?.houseSystem || d.houseSystem || "placidus")
+      : (d.houseSystem || "placidus");
     timeHint.textContent = d.timeUnknown
-      ? (d.houseSystem === "magi"
-          ? "Magi Geometry uses zero houses, so planets and Sun-centered coordinates stay exact."
-          : "Uses Solar Whole-Sign houses without guessing a Rising sign.")
+      ? (effectiveHouseSys === "magi"
+          ? "Exact birth time is needed for Placidus houses. Magi Geometry uses zero houses, so planets and Sun-centered coordinates stay exact."
+          : "Exact birth time is needed for Placidus houses, so Solar Whole-Sign houses are used without guessing a Rising sign.")
       : "Birth-certificate time (double-check AM vs. PM).";
   }
   if (cityBlock) {
@@ -2901,50 +3141,6 @@ function refreshModalDynamicState() {
   }
 }
 
-function renderTwoStepFunctionFinderHtml() {
-  if (!state.showMbtiHelper) return "";
-  const candidates = matchTypesFromFunctionPair(state.finderPerceiving, state.finderJudging);
-  return `
-    <div style="margin-top:10px;padding:14px;border:1px solid var(--border);border-radius:10px;background:var(--surface-soft);" class="stack-sm">
-      <div>
-        <strong style="font-size:0.84rem;color:var(--accent);">2-Step Cognitive Function Finder</strong>
-        <div class="field-hint">Avoids J/P quiz mistyping by comparing how you take in information with how you weigh calls.</div>
-      </div>
-
-      <div>
-        <label class="field-label" for="finderPercSel">1. What do you notice first?</label>
-        <select id="finderPercSel" class="select-box" style="font-size:0.85rem;">
-          ${PERCEIVING_FINDER_OPTIONS.map(o => `<option value="${o.code}" ${state.finderPerceiving === o.code ? "selected" : ""}>${escHtml(o.label)}</option>`).join("")}
-        </select>
-      </div>
-
-      <div>
-        <label class="field-label" for="finderJudgSel">2. How do you weigh a call?</label>
-        <select id="finderJudgSel" class="select-box" style="font-size:0.85rem;">
-          ${JUDGING_FINDER_OPTIONS.map(o => `<option value="${o.code}" ${state.finderJudging === o.code ? "selected" : ""}>${escHtml(o.label)}</option>`).join("")}
-        </select>
-      </div>
-
-      <div class="fn-pair-card">
-        ${candidates.slice(0, 2).map(cand => `
-          <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface);" class="stack-xs">
-            <div class="flex-between">
-              <strong style="font-size:0.86rem;color:var(--accent);">${escHtml(cand.code)} \u00B7 ${escHtml(cand.title)}</strong>
-              <span class="meta-line" style="font-size:0.74rem;">${escHtml(cand.stack.join(" \u00B7 "))}</span>
-            </div>
-            <p style="margin:0;font-size:0.79rem;line-height:1.45;color:var(--ink-muted);">${escHtml(cand.everydayCheck)}</p>
-            <div>
-              <button type="button" data-modal-action="pick-finder-type" data-code="${escAttr(cand.code)}" class="btn-primary" style="min-height:30px;padding:4px 12px;font-size:0.78rem;">
-                Use ${escHtml(cand.code)}
-              </button>
-            </div>
-          </div>
-        `).join("")}
-      </div>
-    </div>
-  `;
-}
-
 function renderSetupModal() {
   const wrap = document.getElementById("setupModalWrap");
   updateBodyScrollLock();
@@ -2965,6 +3161,23 @@ function renderSetupModal() {
     ? (state.modalSlot === "b" ? "Person 2 Name" : "Person 1 Name")
     : "Your Name (kept local)";
 
+  const savedPeople = state.savedPeople || [];
+  const modalRosterRow = state.modalMode === "couple" && state.modalSlot === "b"
+    ? `<div class="stack-xs" style="margin-top:8px;">
+        <div class="roster-chip-wrap">
+          ${savedPeople.map(person => `
+            <button type="button" data-modal-action="pick-modal-person" data-pid="${escAttr(person.id)}"
+              class="roster-chip ${state.modalPersonId === person.id ? "active" : ""}">
+              <span>${escHtml(person.input?.label || "Person")}</span>
+            </button>
+          `).join("")}
+          <button type="button" data-modal-action="new-modal-person" class="roster-chip ${!state.modalPersonId ? "active" : ""}">
+            + New Person
+          </button>
+        </div>
+      </div>`
+    : "";
+
   const slotTabsHtml = state.modalMode === "couple"
     ? `<div class="seg-clean" style="margin-top:8px;">
         <button id="modalSlotBtnA" type="button" data-modal-action="slot" data-slot="a" class="seg-clean-btn ${state.modalSlot === "a" ? "active" : ""}">
@@ -2973,7 +3186,8 @@ function renderSetupModal() {
         <button id="modalSlotBtnB" type="button" data-modal-action="slot" data-slot="b" class="seg-clean-btn ${state.modalSlot === "b" ? "active" : ""}">
           2. ${escHtml(state.draftB.label.trim() || "Person 2")}
         </button>
-      </div>`
+      </div>
+      ${modalRosterRow}`
     : "";
 
   wrap.innerHTML = `
@@ -3012,7 +3226,7 @@ function renderSetupModal() {
               ? `<div class="seg-clean seg-couple" role="group" aria-label="Relationship Lens">
                   ${Object.values(RELATIONSHIP_CONTEXTS).map(rc => `
                     <button type="button" data-modal-action="set-modal-rel-ctx" data-ctx="${rc.id}"
-                      class="seg-clean-btn ${state.relationshipContext === rc.id ? "active" : ""}">
+                      class="seg-clean-btn ${state.modalRelationshipContext === rc.id ? "active" : ""}">
                       ${escHtml(rc.label)}
                     </button>
                   `).join("")}
@@ -3095,9 +3309,11 @@ function renderSetupModal() {
               <div>
                 <div class="flex-between" style="margin-bottom:5px;">
                   <label class="field-label" for="inpMbti" style="margin:0;">Myers-Briggs</label>
-                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="mbti" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                    Find mine (8 Qs)
-                  </button>
+                  ${state.modalSlot === "a"
+                    ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="mbti" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                        Find mine (6 Qs)
+                      </button>`
+                    : ""}
                 </div>
                 <select id="inpMbti" class="select-box">
                   <option value="">Skip Myers-Briggs</option>
@@ -3108,9 +3324,11 @@ function renderSetupModal() {
               <div>
                 <div class="flex-between" style="margin-bottom:5px;">
                   <label class="field-label" for="inpEnnCore" style="margin:0;">Enneagram Type</label>
-                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="enneagram" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                    Find mine (9+2 Qs)
-                  </button>
+                  ${state.modalSlot === "a"
+                    ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="enneagram" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                        Find mine (6 Qs)
+                      </button>`
+                    : ""}
                 </div>
                 <select id="inpEnnCore" class="select-box">
                   <option value="">Skip Enneagram</option>
@@ -3118,12 +3336,11 @@ function renderSetupModal() {
                 </select>
               </div>
             </div>
-            ${renderTwoStepFunctionFinderHtml()}
           </div>
 
           <!-- Section 3: More Options -->
           <details class="accordion-card" style="padding:12px 16px;border-radius:16px;box-shadow:none;background:var(--surface-soft);">
-            <summary style="font-size:0.84rem;">More Options (Chart System, Wing, Priorities &amp; Backup)</summary>
+            <summary style="font-size:0.84rem;">More Options (Chart System, Wing, Instincts &amp; Backup)</summary>
             <div class="form-grid-2" style="margin-top:12px;">
               <div>
                 <label class="field-label" for="inpHouseSys">Chart System</label>
@@ -3144,13 +3361,15 @@ function renderSetupModal() {
 
               <div>
                 <div class="flex-between" style="margin-bottom:5px;">
-                  <label class="field-label" for="inpInstinct" style="margin:0;">Everyday Priorities</label>
-                  <button type="button" data-modal-action="launch-modal-quiz" data-kind="instinct" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                    Find mine (6 Qs)
-                  </button>
+                  <label class="field-label" for="inpInstinct" style="margin:0;">Instinctual Drives</label>
+                  ${state.modalSlot === "a"
+                    ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="instinct" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
+                        Find mine (4 Qs)
+                      </button>`
+                    : ""}
                 </div>
                 <select id="inpInstinct" class="select-box">
-                  <option value="">Skip Everyday Priorities</option>
+                  <option value="">Skip Instinctual Drives</option>
                   ${Object.values(INSTINCT_STACKS).map(i => `<option value="${i.code}" ${d.instinct === i.code ? "selected" : ""}>${escHtml(i.label)}</option>`).join("")}
                 </select>
               </div>
@@ -3368,24 +3587,13 @@ function wireModalInputs() {
         state.inputB = res.passport.inputB;
         state.provenanceA = res.passport.provenanceA;
         state.provenanceB = res.passport.provenanceB;
+        state.savedPeople = res.passport.savedPeople || [];
+        state.activePersonId = res.passport.activePersonId || null;
         state.tab = state.mode === "couple" ? "synastry" : state.inputA?.birthSkipped ? "wiring" : "wheel";
         recomputeAllAndSynthesize({ save: true });
         showToast("Restored Profile Passport from backup.");
       };
       reader.readAsText(file);
-    });
-  }
-
-  for (const id of ["finderPercSel", "finderJudgSel"]) {
-    const el = document.getElementById(id);
-    if (!el) continue;
-    el.addEventListener("change", () => {
-      syncDraftFromDom();
-      const pSel = document.getElementById("finderPercSel");
-      const jSel = document.getElementById("finderJudgSel");
-      if (pSel) state.finderPerceiving = pSel.value;
-      if (jSel) state.finderJudging = jSel.value;
-      renderSetupModal();
     });
   }
 
@@ -3566,6 +3774,8 @@ function setupGlobalEvents() {
       }
       if (act === "launch-wizard-from-modal") {
         syncDraftFromDom();
+        const seedA = cloneObj(state.draftA);
+        const seedB = cloneObj(state.draftB);
         state.modalOpen = false;
         renderSetupModal();
         startOnboardingFlow({
@@ -3574,6 +3784,11 @@ function setupGlobalEvents() {
           subMode: "choose",
           fromExisting: Boolean(state.inputA),
           forceMode: state.modalMode,
+          seedDraftA: seedA,
+          seedDraftB: seedB,
+          seedProvB: cloneObj(state.modalProvB),
+          editingPersonId: state.modalSlot === "b" ? state.modalPersonId : null,
+          seedRelationshipContext: state.modalRelationshipContext,
           returnView: "almanac"
         });
         renderAll();
@@ -3581,6 +3796,8 @@ function setupGlobalEvents() {
       }
       if (act === "launch-modal-quiz") {
         syncDraftFromDom();
+        const seedA = cloneObj(state.draftA);
+        const seedB = cloneObj(state.draftB);
         const k = modalBtn.getAttribute("data-kind") || "mbti";
         state.modalOpen = false;
         renderSetupModal();
@@ -3590,9 +3807,35 @@ function setupGlobalEvents() {
           subMode: "quiz",
           fromExisting: Boolean(state.inputA),
           forceMode: state.modalMode,
+          seedDraftA: seedA,
+          seedDraftB: seedB,
+          seedProvB: cloneObj(state.modalProvB),
+          editingPersonId: state.modalSlot === "b" ? state.modalPersonId : null,
+          seedRelationshipContext: state.modalRelationshipContext,
           returnView: "almanac"
         });
         renderAll();
+        return;
+      }
+      if (act === "pick-modal-person") {
+        syncDraftFromDom();
+        const pid = modalBtn.getAttribute("data-pid");
+        const found = (state.savedPeople || []).find(p => p.id === pid);
+        if (found) {
+          state.modalPersonId = found.id;
+          state.draftB = cloneObj(found.input);
+          state.modalProvB = cloneObj(found.provenance || createEmptyProvenance());
+          state.modalRelationshipContext = normalizeRelationshipContext(found.relationshipContext);
+          renderSetupModal();
+        }
+        return;
+      }
+      if (act === "new-modal-person") {
+        syncDraftFromDom();
+        state.modalPersonId = null;
+        state.draftB = cleanBlankDraft();
+        state.modalProvB = createEmptyProvenance();
+        renderSetupModal();
         return;
       }
       if (act === "trigger-restore-modal") {
@@ -3600,7 +3843,7 @@ function setupGlobalEvents() {
         return;
       }
       if (act === "set-modal-rel-ctx") {
-        state.relationshipContext = normalizeRelationshipContext(modalBtn.getAttribute("data-ctx"));
+        state.modalRelationshipContext = normalizeRelationshipContext(modalBtn.getAttribute("data-ctx"));
         renderSetupModal();
         return;
       }
@@ -3608,12 +3851,14 @@ function setupGlobalEvents() {
         syncDraftFromDom();
         const json = serializePassportBackup({
           mode: state.modalMode,
-          relationshipContext: state.relationshipContext,
+          relationshipContext: state.modalRelationshipContext,
           theme: state.theme,
           inputA: state.draftA,
           inputB: state.modalMode === "couple" ? state.draftB : null,
           provenanceA: state.provenanceA,
-          provenanceB: state.provenanceB
+          provenanceB: state.modalMode === "couple" ? state.modalProvB : createEmptyProvenance(),
+          savedPeople: state.savedPeople,
+          activePersonId: state.modalPersonId
         });
         const blob = new Blob([json], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -3692,6 +3937,11 @@ function setupGlobalEvents() {
         state.isSharedPreview = false;
         state.inputA = null;
         state.inputB = null;
+        state.savedPeople = [];
+        state.activePersonId = null;
+        state.modalPersonId = null;
+        state.modalRelationshipContext = "romantic";
+        state.modalProvB = createEmptyProvenance();
         state.profileA = null;
         state.profileB = null;
         state.synastry = null;
@@ -3741,23 +3991,38 @@ function setupGlobalEvents() {
           }
         }
 
+        const savedSlotB = state.modalMode === "couple" && state.modalSlot === "b";
         state.isSamplePreview = false;
         state.isSharedPreview = false;
         state.mode = state.modalMode;
+        state.relationshipContext = normalizeRelationshipContext(state.modalRelationshipContext);
         state.inputA = cloneObj(state.draftA);
         state.inputA.label = resolveDisplayLabel(state.inputA, state.mode, "a");
         if (state.mode === "couple") {
           state.inputB = cloneObj(state.draftB);
           state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
+          state.provenanceB = cloneObj(state.modalProvB || createEmptyProvenance());
           if (!state.inputA.birthSkipped && !state.inputB.birthSkipped) {
             state.inputB.houseSystem = state.inputA.houseSystem || "placidus";
           }
+          const rec = createSavedPersonRecord({
+            id: state.modalPersonId || undefined,
+            input: state.inputB,
+            provenance: state.provenanceB,
+            relationshipContext: state.relationshipContext
+          });
+          state.savedPeople = upsertSavedPerson(state.savedPeople, rec);
+          state.activePersonId = rec.id;
+          state.modalPersonId = rec.id;
         } else {
           state.inputB = null;
+          state.provenanceB = createEmptyProvenance();
         }
         state.activeSlot = "a";
         state.selectedId = state.inputA.houseSystem === "magi" && state.magiFrame === "helio" ? "earth" : "sun";
-        if (state.inputA.birthSkipped && state.tab !== "synastry") state.tab = "wiring";
+        if (savedSlotB || (state.inputA.birthSkipped && state.tab !== "synastry")) {
+          state.tab = state.inputA.birthSkipped ? "wiring" : "wheel";
+        }
         state.modalOpen = false;
         state.modalError = "";
         if (window.location.hash && window.location.protocol !== "file:") {
@@ -3767,6 +4032,10 @@ function setupGlobalEvents() {
         }
         renderSetupModal();
         recomputeAllAndSynthesize({ save: true });
+        if (savedSlotB) {
+          window.scrollTo({ top: 0, behavior: "auto" });
+          showToast(`Saved ${state.inputB.label} for Together Mode.`);
+        }
         return;
       }
     }
@@ -3820,7 +4089,11 @@ function setupGlobalEvents() {
       }
     } else if (action === "open-modal") {
       openSetupModal();
-    } else if (action === "start-together-onboarding") {
+    } else if (action === "select-roster-person") {
+      closeProfilePopover({ silent: true });
+      const pid = actionEl.getAttribute("data-pid");
+      if (pid) selectActivePerson(pid);
+    } else if (action === "add-roster-person" || action === "start-together-onboarding") {
       closeProfilePopover({ silent: true });
       startOnboardingFlow({
         step: "rel_context",
@@ -3828,9 +4101,50 @@ function setupGlobalEvents() {
         subMode: "choose",
         fromExisting: Boolean(state.inputA),
         forceMode: "couple",
+        editingPersonId: null,
         returnView: "almanac"
       });
       renderAll();
+    } else if (action === "edit-roster-person") {
+      closeProfilePopover({ silent: true });
+      const pid = actionEl.getAttribute("data-pid") || state.activePersonId;
+      const found = (state.savedPeople || []).find(p => p.id === pid);
+      if (found) {
+        startOnboardingFlow({
+          step: "rel_context",
+          slot: "b",
+          subMode: "choose",
+          fromExisting: Boolean(state.inputA),
+          forceMode: "couple",
+          editingPersonId: found.id,
+          seedDraftB: cloneObj(found.input),
+          seedProvB: cloneObj(found.provenance || createEmptyProvenance()),
+          seedRelationshipContext: found.relationshipContext,
+          returnView: "almanac"
+        });
+        renderAll();
+      }
+    } else if (action === "remove-roster-person") {
+      const pid = actionEl.getAttribute("data-pid") || state.activePersonId;
+      if (!pid) return;
+      const removed = (state.savedPeople || []).find(p => p.id === pid);
+      state.savedPeople = removeSavedPerson(state.savedPeople, pid);
+      if (state.activePersonId === pid) {
+        const nextPerson = state.savedPeople[0] || null;
+        if (nextPerson) {
+          selectActivePerson(nextPerson.id);
+        } else {
+          state.activePersonId = null;
+          state.mode = "solo";
+          state.inputB = null;
+          state.provenanceB = createEmptyProvenance();
+          recomputeAllAndSynthesize({ save: true });
+        }
+      } else {
+        persistState();
+        renderAll();
+      }
+      if (removed) showToast(`Removed ${removed.input?.label || "person"} from saved list.`);
     } else if (action === "launch-onboarding") {
       closeProfilePopover({ silent: true });
       startOnboardingFlow({
@@ -3871,9 +4185,14 @@ function setupGlobalEvents() {
       const nextCtx = normalizeRelationshipContext(actionEl.getAttribute("data-ctx"));
       if (nextCtx === state.relationshipContext) return;
       state.relationshipContext = nextCtx;
-      persistState();
-      recomputeChartsSync();
-      renderAll({ animateStage: false });
+      state.relCrossKeyA = "";
+      state.relCrossKeyB = "";
+      if (state.activePersonId) {
+        state.savedPeople = (state.savedPeople || []).map(p =>
+          p.id === state.activePersonId ? { ...p, relationshipContext: nextCtx } : p
+        );
+      }
+      recomputeAllAndSynthesize({ save: true });
     } else if (action === "pick-self-preset") {
       const ka = actionEl.getAttribute("data-ka");
       const kb = actionEl.getAttribute("data-kb");
@@ -3964,26 +4283,32 @@ function setupGlobalEvents() {
       } else {
         renderAll();
       }
-    } else if (action === "open-modal-finder") {
-      openSetupModal({ openFinder: true });
     } else if (action === "set-mode") {
       const targetMode = actionEl.getAttribute("data-mode");
       if (targetMode === state.mode) return;
       closeProfilePopover({ silent: true });
-      if (targetMode === "couple" && !state.inputB) {
+      if (targetMode === "couple") {
+        const activePerson = (state.savedPeople || []).find(p => p.id === state.activePersonId) || state.savedPeople?.[0] || null;
+        if (activePerson) {
+          selectActivePerson(activePerson.id);
+          return;
+        }
         startOnboardingFlow({
           step: "rel_context",
           slot: "b",
           subMode: "choose",
           fromExisting: Boolean(state.inputA),
           forceMode: "couple",
+          editingPersonId: null,
           returnView: "almanac"
         });
         renderAll();
         return;
       }
-      state.mode = targetMode;
-      if (state.mode === "solo" && state.tab === "synastry") state.tab = "wheel";
+      state.mode = "solo";
+      state.inputB = null;
+      state.provenanceB = createEmptyProvenance();
+      if (state.tab === "synastry") state.tab = state.profileA?.isTypologyOnly ? "wiring" : "wheel";
       recomputeAllAndSynthesize({ save: true });
     } else if (action === "set-chart-system") {
       const nextSys = actionEl.getAttribute("data-sys") || "placidus";
@@ -4184,12 +4509,20 @@ async function initApp() {
       state.relationshipContext = normalizeRelationshipContext(relationshipContext);
       state.inputA = inputA;
       state.inputA.label = resolveDisplayLabel(state.inputA, state.mode, "a");
-      if (state.mode === "couple" && inputB) {
+      if (mode === "couple" && inputB) {
         state.inputB = inputB;
         state.inputB.label = resolveDisplayLabel(state.inputB, "couple", "b");
         if (!state.inputA.birthSkipped && !state.inputB.birthSkipped) {
           state.inputB.houseSystem = state.inputA.houseSystem || "placidus";
         }
+        const rec = createSavedPersonRecord({
+          id: state.activePersonId || undefined,
+          input: state.inputB,
+          provenance: provenanceB,
+          relationshipContext: state.relationshipContext
+        });
+        state.savedPeople = upsertSavedPerson(state.savedPeople, rec);
+        state.activePersonId = rec.id;
       } else {
         state.inputB = null;
       }
@@ -4210,6 +4543,7 @@ async function initApp() {
       recomputeAllAndSynthesize({ save: true });
       showToast("Saved Profile Passport locally.");
     },
+    commitPersonBAndReturnHome,
     applyImportedPassport: passport => {
       state.viewMode = "almanac";
       state.isSamplePreview = false;
@@ -4221,6 +4555,8 @@ async function initApp() {
       state.inputB = passport.inputB;
       state.provenanceA = passport.provenanceA;
       state.provenanceB = passport.provenanceB;
+      state.savedPeople = passport.savedPeople || [];
+      state.activePersonId = passport.activePersonId || null;
       state.tab = state.mode === "couple" ? "synastry" : state.inputA.birthSkipped ? "wiring" : "wheel";
       recomputeAllAndSynthesize({ save: true });
       showToast("Restored Profile Passport from backup.");
@@ -4258,6 +4594,8 @@ async function initApp() {
     state.inputB = savedPassport.inputB;
     state.provenanceA = savedPassport.provenanceA;
     state.provenanceB = savedPassport.provenanceB;
+    state.savedPeople = savedPassport.savedPeople || [];
+    state.activePersonId = savedPassport.activePersonId || null;
     if (state.inputA?.birthSkipped && state.tab !== "synastry") state.tab = "wiring";
     await recomputeAllAndSynthesize({ save: false });
     return;

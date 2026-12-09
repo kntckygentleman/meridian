@@ -328,3 +328,140 @@ export const TRANSIT_INNER_PROSE = {
   venus: "Social ease, aesthetic pleasure, and relational warmth gather around",
   mercury: "Brisk correspondence, scheduling, and focused problem-solving center on"
 };
+
+export const PLAIN_TARGET_AREAS = {
+  sun: "core direction and energy",
+  moon: "home rhythm and mood",
+  asc: "daily presence",
+  mc: "work and reputation",
+  mercury: "conversations and decisions",
+  venus: "close bonds and personal taste",
+  mars: "drive and pacing",
+  jupiter: "growth and open plans",
+  saturn: "commitments and boundaries",
+  chiron: "old sensitivities and trust",
+  earth: "practical footing"
+};
+
+export const PLAIN_OUTER_THEMES = {
+  pluto: {
+    focus: "Deep Reset Around",
+    stretch: "Clearing Outgrown Habits Around",
+    support: "Quiet Endurance Around"
+  },
+  neptune: {
+    focus: "Softening Hard Edges Around",
+    stretch: "Clearing Fog Around",
+    support: "Fresh Creative Flow Around"
+  },
+  uranus: {
+    focus: "Fresh Turning Point Around",
+    stretch: "Shaking Up Old Rules Around",
+    support: "Timely Openings Around"
+  },
+  saturn: {
+    focus: "Serious Commitment Around",
+    stretch: "Testing Limits Around",
+    support: "Steady Craft Around"
+  },
+  chiron: {
+    focus: "Candid Perspective Around",
+    stretch: "Honest Care Around",
+    support: "Warm Trust Around"
+  },
+  jupiter: {
+    focus: "Fresh Room Around",
+    stretch: "Pacing Big Plans Around",
+    support: "Smooth Momentum Around"
+  }
+};
+
+export const PLAIN_INNER_THEMES = {
+  sun: "Daylight Spotlight on",
+  mercury: "Brisk Conversations Around",
+  venus: "Warmth and Taste Around",
+  mars: "Quick Energy Around"
+};
+
+export const PLAIN_MOON_TONE = {
+  Fire_new: {
+    dailyHeadline: "Clean Slate for Bold Starts",
+    goodFor: "Sketching a fresh goal or kicking off a solo sprint",
+    watchFor: "Jumping ahead before key details catch up"
+  },
+  Fire_waxing: {
+    dailyHeadline: "High Energy to Build Momentum",
+    goodFor: "Direct conversations and taking the first real step",
+    watchFor: "Pushing pace faster than your week can sustain"
+  },
+  Fire_full: {
+    dailyHeadline: "Candid Energy Out in the Open",
+    goodFor: "Clearing the air honestly and celebrating visible wins",
+    watchFor: "Blunt reactions when patience runs thin"
+  },
+  Fire_waning: {
+    dailyHeadline: "Simmering Down After Busy Days",
+    goodFor: "Wrapping up open sprints and getting physical movement",
+    watchFor: "Restlessness during quiet recovery hours"
+  },
+  Earth_new: {
+    dailyHeadline: "Quiet Ground for Practical Plans",
+    goodFor: "Setting simple routines, budgets, and concrete next steps",
+    watchFor: "Overthinking small flaws before starting"
+  },
+  Earth_waxing: {
+    dailyHeadline: "Steady Footing for Real Craft",
+    goodFor: "Finishing tangible work and tending physical health",
+    watchFor: "Getting stuck in rigid checklists"
+  },
+  Earth_full: {
+    dailyHeadline: "Clear Proof of What Holds Up",
+    goodFor: "Reviewing results and enjoying grounded comfort at home",
+    watchFor: "Stubbornly holding onto stale routines"
+  },
+  Earth_waning: {
+    dailyHeadline: "Steady Ground for Practical Cleanup",
+    goodFor: "Clearing clutter, paying bills, and protecting early sleep",
+    watchFor: "Carrying silent fatigue without taking a break"
+  },
+  Air_new: {
+    dailyHeadline: "Fresh Air for New Ideas",
+    goodFor: "Jotting down angles, trading notes, and comparing options",
+    watchFor: "Opening five tabs and finishing none"
+  },
+  Air_waxing: {
+    dailyHeadline: "Lively Day for Honest Dialogue",
+    goodFor: "Writing, brainstorming, and sorting out scheduling details",
+    watchFor: "Talking circles around a simple yes or no"
+  },
+  Air_full: {
+    dailyHeadline: "Sharp Clarity Across Conversations",
+    goodFor: "Naming expectations aloud and seeing both sides fairly",
+    watchFor: "Overanalyzing tone after a call ends"
+  },
+  Air_waning: {
+    dailyHeadline: "Sorting Signal From Static",
+    goodFor: "Editing drafts, answering overdue messages, and quiet reading",
+    watchFor: "Mental restlessness late in the evening"
+  },
+  Water_new: {
+    dailyHeadline: "Quiet Reset Behind Closed Doors",
+    goodFor: "Private reflection, unhurried rest, and listening to gut feel",
+    watchFor: "Absorbing other people's stress as your own"
+  },
+  Water_waxing: {
+    dailyHeadline: "Attentive Mood for Close Ties",
+    goodFor: "Checking in on trusted friends and creative immersion",
+    watchFor: "Reading unspoken silence too personally"
+  },
+  Water_full: {
+    dailyHeadline: "Full Heart and Candid Instincts",
+    goodFor: "Heartfelt talks with safe people and honest artistic focus",
+    watchFor: "Mood swings when schedules run too loud"
+  },
+  Water_waning: {
+    dailyHeadline: "Gentle Wind-Down and Recovery",
+    goodFor: "Quiet time off the clock, music, and resetting boundaries",
+    watchFor: "Pulling away without telling allies you need rest"
+  }
+};

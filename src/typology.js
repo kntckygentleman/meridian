@@ -266,44 +266,74 @@ export const RELATIONSHIP_CONTEXTS = {
   romantic: {
     id: "romantic",
     label: "Romantic",
+    heroKicker: "Romantic Portrait",
     shortDesc: "Partners, dating & shared home life",
-    focusHint: "Chemistry, affection, evening rhythm, and repair after friction."
+    focusHint: "Chemistry, affection, evening rhythm, and repair after friction.",
+    crossLabTitle: "Compare Romantic Dynamics",
+    crossLabHint: "Explore how warmth, emotional habits, and stress tells interact between two people.",
+    mindDrawerTitle: "Communication & Emotional Repair",
+    driveDrawerTitle: "Core Needs & Home Priorities",
+    skyDrawerTitle: "Sky \u00D7 Sky \u00B7 Chemistry & Emotional Links",
+    skyDrawerSubtitle: "Five key cross-chart links weighted for warmth, attraction, and daily closeness",
+    magiDrawerTitle: "Sky \u00D7 Sky \u00B7 Magi Romantic Geometry",
+    magiDrawerSubtitle: "Warmth, mutual recognition, and pacing in close partnership",
+    drawerOrder: ["sky", "drive", "mind"]
   },
   platonic: {
     id: "platonic",
     label: "Platonic",
+    heroKicker: "Friendship & Crew Portrait",
     shortDesc: "Friends, family & trusted crew",
-    focusHint: "Conversation flow, loyalty, humor, and showing up without keeping score."
+    focusHint: "Conversation flow, banter, reliability, and low-pressure loyalty.",
+    crossLabTitle: "Compare Friendship Habits",
+    crossLabHint: "See where banter lands naturally, how you recharge, and what keeps loyalty easy.",
+    mindDrawerTitle: "Conversation Flow & Wavelength",
+    driveDrawerTitle: "Loyalty & Hangout Priorities",
+    skyDrawerTitle: "Sky \u00D7 Sky \u00B7 Friendship & Conversational Links",
+    skyDrawerSubtitle: "Five key cross-chart links weighted for dialogue, humor, and easy camaraderie",
+    magiDrawerTitle: "Sky \u00D7 Sky \u00B7 Magi Friendship Geometry",
+    magiDrawerSubtitle: "Camaraderie, shared humor, and honest boundaries",
+    drawerOrder: ["mind", "drive", "sky"]
   },
   professional: {
     id: "professional",
     label: "Professional",
+    heroKicker: "Working Partnership",
     shortDesc: "Co-founders, coworkers & creative collaborators",
-    focusHint: "Planning vs shipping, decision speed, candid feedback, and deadlines."
+    focusHint: "Decision speed, ownership, direct feedback, and deadline pacing.",
+    crossLabTitle: "Compare Working Styles",
+    crossLabHint: "Test how planning, feedback, standards, and deadline stress line up on shared work.",
+    mindDrawerTitle: "Decision Style & Feedback Loop",
+    driveDrawerTitle: "Standards & Work Priorities",
+    skyDrawerTitle: "Sky \u00D7 Sky \u00B7 Working & Execution Links",
+    skyDrawerSubtitle: "Five key cross-chart links weighted for initiative, strategy, and follow-through",
+    magiDrawerTitle: "Sky \u00D7 Sky \u00B7 Magi Collaboration Geometry",
+    magiDrawerSubtitle: "Mutual respect, coordinated output, and clear ownership",
+    drawerOrder: ["mind", "drive", "sky"]
   }
 };
 
 export const INSTINCT_DRIVE_META = {
   sp: {
     code: "sp",
-    name: "Self-Preservation (Home Base)",
+    name: "Self-Preservation (Health, Resources & Home)",
     shortName: "Home Base",
-    leadSummary: "Tracks physical energy, routines, finances, sleep, and a steady home base before anything else feels settled.",
-    blindTell: "When last in your stack, mundane errands, pacing sleep, and practical upkeep slip off your radar during exciting weeks."
+    leadSummary: "Tracks physical energy, health, finances, and a steady home base before anything else feels settled.",
+    blindTell: "When last in your stack, mundane upkeep, pacing sleep, and practical maintenance slip off your radar during busy weeks."
   },
   sx: {
     code: "sx",
-    name: "One-on-One Depth (Spark & Immersion)",
-    shortName: "Close Depth",
-    leadSummary: "Gravitates toward absorbing pursuits, undivided one-on-one attention, and honest chemistry without polite filler.",
-    blindTell: "When last in your stack, sustained high-heat focus and magnetic intensity feel less natural than steady balance or room awareness."
+    name: "Attraction & Intensity (Spark, Exploration & Edge)",
+    shortName: "Spark & Charge",
+    leadSummary: "Seeks energetic magnetism, intense immersion, and high-voltage pursuits where routine politeness drops away.",
+    blindTell: "When last in your stack, sustained high-heat intensity and chasing raw chemistry feel less natural than steady balance or group awareness."
   },
   so: {
     code: "so",
-    name: "Social Radar (Group & Context)",
-    shortName: "Social Radar",
-    leadSummary: "Notices group atmosphere, unspoken roles, shared aims, and how friends or teams fit together naturally.",
-    blindTell: "When last in your stack, reading group politics, checking in casually, and networking obligations feel tedious quickly."
+    name: "Social Radar & Bonding (People, Groups & Context)",
+    shortName: "Social Bonding",
+    leadSummary: "Reads body language and group moods early, building mutual understanding in close friendships, teams, and shared circles.",
+    blindTell: "When last in your stack, tracking unspoken group politics, checking in casually, and tending wider social expectations feel tedious quickly."
   }
 };
 
@@ -320,18 +350,18 @@ export const SYSTEM_EXPLAINERS = {
   },
   mbti: {
     title: "How Myers-Briggs Works Here",
-    summary: "Four pairs of cognitive habits describe how your attention gathers facts or patterns first, then how you test logic or weigh personal values.",
-    tip: "Skip noisy four-letter stereotypes and look at your top two everyday habits."
+    summary: "Four pairs of cognitive habits describe whether your attention focuses inward or outward, gathers facts or patterns, tests logic or values, and prefers open or settled plans.",
+    tip: "Skip noisy stereotypes and focus on your everyday mental habits."
   },
   enneagram: {
     title: "How Enneagram Core, Wing & Shifts Work",
-    summary: "Describes the core survival concern steering your choices under calm days, alongside a neighboring wing accent and predictable shifts under stress or growth.",
-    tip: "Whereas Myers-Briggs describes how you think, Enneagram points straight at what you are protecting."
+    summary: "Describes the core motivation and protective fear steering your choices, alongside a neighboring wing accent and shifts under stress or growth.",
+    tip: "Whereas Myers-Briggs describes how you process information, Enneagram points at what you are protecting."
   },
   instincts: {
-    title: "How Everyday Priorities (Instincts) Work",
-    summary: "Ranks three basic human pulls: Self-Preservation (health and home base), One-on-One Depth (chemistry and absorption), and Social Radar (groups and belonging).",
-    tip: "Your first instinct runs on autopilot, your second backs it up, and your third often waits until someone reminds you."
+    title: "How Instinctual Drives Work",
+    summary: "Ranks three basic survival pulls: Self-Preservation (health, resources, home), Social Bonding (reading people, friendships, contribution), and Attraction Intensity (chemistry, spark, deep edge).",
+    tip: "Your first drive runs on autopilot, your second backs it up, and your third often waits until life forces your hand."
   },
   synastry: {
     title: "How Relationship Cross-Referencing Works",
@@ -345,33 +375,66 @@ export function buildCoupleCognitiveBridge(mbtiA, mbtiB, nameA = "Person 1", nam
   const b = mbtiB ? MBTI_TYPES[mbtiB] : null;
   if (!a || !b) return null;
 
+  const ctx = context === "platonic" || context === "professional" ? context : "romantic";
   const shared = a.stack.filter(fn => b.stack.includes(fn));
   const bridges = [];
-  for (const [f1, f2, note] of [
-    ["Ne", "Ni", "One opens wide possibilities while the other narrows down to the one path that will hold up long-term."],
-    ["Ti", "Te", "One stress-tests internal logic while the other asks how to turn the conclusion into finished action."],
-    ["Fi", "Fe", "One checks private conscience first while the other tracks how the moment lands across the room."],
-    ["Si", "Se", "One anchors in lived precedent and steady rhythm while the other responds directly to immediate action."]
-  ]) {
+  const bridgeNotesByContext = {
+    romantic: [
+      ["Ne", "Ni", "One brings fresh weekend ideas and playful tangents while the other senses where the two of you are heading long-term."],
+      ["Ti", "Te", "One quietly checks whether a choice makes internal sense while the other turns shared goals into concrete household plans."],
+      ["Fi", "Fe", "One guards private sincerity and quiet emotional truth while the other actively tends warmth and repair between you."],
+      ["Si", "Se", "One keeps cherished traditions and comfort routines steady while the other pulls both of you into spontaneous nights out."]
+    ],
+    platonic: [
+      ["Ne", "Ni", "One keeps late-night conversation branching in ten directions while the other distills the thread down to its sharpest insight."],
+      ["Ti", "Te", "One picks apart ideas for pure curiosity while the other turns good talk into concrete plans you actually put on the calendar."],
+      ["Fi", "Fe", "One stays fiercely honest about personal taste while the other keeps the wider hangout comfortable and inclusive."],
+      ["Si", "Se", "One remembers the inside jokes and trusted spots while the other says yes to last-minute detours."]
+    ],
+    professional: [
+      ["Ne", "Ni", "One generates wide strategic options early while the other narrows the field to the single roadmap that will hold up."],
+      ["Ti", "Te", "One stress-tests assumptions and edge cases while the other pushes for clear owners, timelines, and finished output."],
+      ["Fi", "Fe", "One checks whether the work matches core conviction and quality while the other reads client, team, and stakeholder reactions."],
+      ["Si", "Se", "One protects proven playbooks and institutional memory while the other adapts fast when live conditions shift mid-sprint."]
+    ]
+  };
+
+  for (const [f1, f2, note] of bridgeNotesByContext[ctx]) {
     if ((a.stack.slice(0, 2).includes(f1) && b.stack.slice(0, 2).includes(f2)) ||
         (a.stack.slice(0, 2).includes(f2) && b.stack.slice(0, 2).includes(f1))) {
       bridges.push({ pair: `${f1} + ${f2}`, note });
     }
   }
 
-  const shorthand = shared.length === 4
-    ? `${nameA} (${a.code}) and ${nameB} (${b.code}) use the exact same four cognitive tools in ${a.code === b.code ? "identical" : "complementary"} order, giving you fast unspoken shorthand.`
-    : shared.length >= 2
-      ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share ${shared.join(" and ")}, giving you common ground while trading fresh angles on the other half of the stack.`
-      : `${nameA} (${a.code}) and ${nameB} (${b.code}) use opposite attitudes across all four functions, creating strong curiosity alongside occasional translation moments around definitions versus outcomes.`;
+  const sharedTags = shared.slice(0, 2).map(fn => FUNCTION_META[fn].shortTag.toLowerCase()).join(" and ");
+  let shorthand = "";
+  if (ctx === "professional") {
+    shorthand = shared.length === 4
+      ? `${nameA} (${a.code}) and ${nameB} (${b.code}) rely on the exact same four decision tools in ${a.code === b.code ? "identical" : "mirrored"} order, making rapid handoffs easy while creating shared blind spots to double-check.`
+      : shared.length >= 2
+        ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share ${sharedTags} in how they evaluate work, giving meetings quick alignment while splitting coverage on the rest.`
+        : `${nameA} (${a.code}) and ${nameB} (${b.code}) bring opposite mental habits across all four functions, pairing independent angles that stay sharp when scope and ownership are explicit.`;
+  } else if (ctx === "platonic") {
+    shorthand = shared.length === 4
+      ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share all four mental tools in ${a.code === b.code ? "identical" : "complementary"} order, giving conversation effortless shorthand and quick laughs.`
+      : shared.length >= 2
+        ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share ${sharedTags}, keeping hangout banter easy while each brings a fresh take the other would miss alone.`
+        : `${nameA} (${a.code}) and ${nameB} (${b.code}) approach the world from opposite mental angles, making friendship lively whenever neither tries to convert the other.`;
+  } else {
+    shorthand = shared.length === 4
+      ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share all four emotional and thinking tools in ${a.code === b.code ? "identical" : "complementary"} order, creating fast unspoken understanding at home.`
+      : shared.length >= 2
+        ? `${nameA} (${a.code}) and ${nameB} (${b.code}) share ${sharedTags}, giving daily intimacy natural shorthand while trading complementary strengths elsewhere.`
+        : `${nameA} (${a.code}) and ${nameB} (${b.code}) use opposite attitudes across all four functions, fueling magnetic curiosity alongside moments that need patient translation.`;
+  }
 
-  const lensTail = context === "professional"
-    ? "In working sessions, deciding upfront whether a meeting is for open exploration or locking a deadline keeps both sides productive."
-    : context === "platonic"
-      ? "In friendship, appreciating the other's default camera angle turns stylistic differences into easy banter."
-      : "In close relationship moments, naming whether you want open brainstorming or a concrete plan saves half the friction.";
+  const lensTail = ctx === "professional"
+    ? "In working sessions, state upfront whether a discussion is open discovery or a final decision review so feedback lands cleanly."
+    : ctx === "platonic"
+      ? "In friendship, naming whether someone wants to vent or brainstorm keeps casual check-ins relaxed and honest."
+      : "In close relationship moments, saying aloud whether you need comfort or a concrete plan cuts friction in half.";
 
-  const repairNote = `Under stress, ${nameA} tends to lean hard on ${a.stack[0]} (${FUNCTION_META[a.stack[0]].shortTag.toLowerCase()}) while ${nameB} leans on ${b.stack[0]} (${FUNCTION_META[b.stack[0]].shortTag.toLowerCase()}). ${lensTail}`;
+  const repairNote = `Under stress, ${nameA} leans hard on ${FUNCTION_META[a.stack[0]].shortTag.toLowerCase()} while ${nameB} leans on ${FUNCTION_META[b.stack[0]].shortTag.toLowerCase()}. ${lensTail}`;
 
   return {
     typeA: a,
@@ -504,39 +567,39 @@ export const WING_HINTS = {
 export const INSTINCT_STACKS = {
   "sp/sx": {
     code: "sp/sx",
-    label: "sp/sx \u00B7 Home Base & Close Depth",
-    plainLead: "prioritizes physical comfort and self-reliance first, followed by close one-on-one depth, while tuning out group politics",
-    sub: "Home base & physical rhythm first \u00B7 One-on-one depth second"
+    label: "sp/sx \u00B7 Home Base & Spark",
+    plainLead: "prioritizes health, resources, and home stability first, followed by intense creative charge and chemistry, while tuning out group politics",
+    sub: "Health & home base first \u00B7 Raw spark & immersion second"
   },
   "sp/so": {
     code: "sp/so",
     label: "sp/so \u00B7 Practical Steward",
-    plainLead: "prioritizes tangible security and daily rhythm first, followed by steady dependability in your community",
-    sub: "Material steadiness first \u00B7 Dependable community ties second"
+    plainLead: "prioritizes tangible security and daily rhythm first, followed by steady dependability and mutual understanding with friends and community",
+    sub: "Material steadiness first \u00B7 Dependable social ties second"
   },
   "sx/sp": {
     code: "sx/sp",
-    label: "sx/sp \u00B7 Deep Immersion & Protected Base",
-    plainLead: "throws full attention into one-on-one chemistry and absorbing pursuits while guarding a private home base",
-    sub: "One-on-one immersion first \u00B7 Protected home base second"
+    label: "sx/sp \u00B7 Spark & Protected Base",
+    plainLead: "chases electric chemistry, high-voltage exploration, and edge while protecting a private home base",
+    sub: "Attraction & intensity first \u00B7 Protected home base second"
   },
   "sx/so": {
     code: "sx/so",
-    label: "sx/so \u00B7 Direct Spark & Cultural Voice",
-    plainLead: "leads with candid chemistry and creative spark, carrying that intensity into wider rooms and conversations",
-    sub: "Direct spark first \u00B7 Shared creative rooms second"
+    label: "sx/so \u00B7 Magnetic Voice & Social Reach",
+    plainLead: "leads with unfiltered charge and magnetic exploration, carrying that intensity into wider rooms and shared causes",
+    sub: "Raw spark first \u00B7 Social reach & connection second"
   },
   "so/sp": {
     code: "so/sp",
     label: "so/sp \u00B7 Social Radar & Steady Ground",
-    plainLead: "reads social context and shared alliances naturally while keeping practical commitments anchored",
-    sub: "Shared context first \u00B7 Practical footing second"
+    plainLead: "reads social cues, close friendships, and shared alliances naturally while keeping practical commitments anchored",
+    sub: "Social bonding first \u00B7 Practical footing second"
   },
   "so/sx": {
     code: "so/sx",
-    label: "so/sx \u00B7 Warm Connector",
-    plainLead: "tracks how people connect across a group and pairs easy social warmth with genuine one-on-one curiosity",
-    sub: "Group warmth first \u00B7 One-on-one curiosity second"
+    label: "so/sx \u00B7 Warm Connector & Spark",
+    plainLead: "tracks how people connect across friendships and groups while bringing lively chemistry into close bonds",
+    sub: "Social bonding first \u00B7 Intense chemistry second"
   }
 };
 

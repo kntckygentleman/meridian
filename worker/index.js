@@ -416,10 +416,10 @@ export default {
         systemInstruction += "\n8. Chart system is House-Free Magi Geometry: never mention houses, Ascendant, or Midheaven. Focus on tight three-degree planetary angles, north-south sky latitudes, Sun-centered alignments, supportive Chiron warmth, and non-fatalistic Saturn pacing.";
       }
       const ctxInstruction = relCtx === "professional"
-        ? "Relationship context: Professional collaboration (coworkers, co-founders, creative partners). Keep observations focused on decision speed, ownership, feedback, and complementary teamwork with zero romance framing."
+        ? "Relationship context: Professional collaboration (coworkers, co-founders, creative collaborators). Focus strictly on decision speed, clear ownership, candid feedback, and deadline execution. NEVER use romantic framing, dating terms, affection, home life, or call collaborators 'partners'."
         : relCtx === "platonic"
-          ? "Relationship context: Platonic friendship or family bond. Keep observations focused on conversation flow, trust, shared humor, and everyday loyalty with zero romance framing."
-          : "Relationship context: Romantic partners. Keep observations grounded in affection, everyday home rhythm, and mutual repair.";
+          ? "Relationship context: Platonic friendship or family bond. Focus strictly on conversation flow, humor, reliability, shared interests, and low-pressure loyalty. NEVER use romantic framing, attraction, dating, home-life intimacy, or call friends 'partners'."
+          : "Relationship context: Romantic partners. Ground observations in mutual affection, chemistry, shared home rhythm, and emotional repair after conflict.";
       prompt = [
         "Write a candid, plain-English relationship synthesis for {{PERSON_A}} and {{PERSON_B}}.",
         ctxInstruction,

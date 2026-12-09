@@ -337,8 +337,9 @@ export const mergeAiProfileData = mergeAiPortraitData;
 
 export function mergeAiCoupleData(profileA, profileB, synastryBundle, aiCouple, magiCoupleBundle = null) {
   if (!aiCouple || typeof aiCouple !== "object") return;
-  if (Array.isArray(aiCouple.overview) && aiCouple.overview.length && synastryBundle) {
-    synastryBundle.overview = aiCouple.overview;
+  if (Array.isArray(aiCouple.overview) && aiCouple.overview.length) {
+    if (synastryBundle) synastryBundle.overview = aiCouple.overview;
+    if (profileA?.relationshipMultisystem) profileA.relationshipMultisystem.overview = aiCouple.overview;
   }
   if (Array.isArray(aiCouple.magiCoupleOverview) && aiCouple.magiCoupleOverview.length && magiCoupleBundle?.readings) {
     magiCoupleBundle.readings.overview = aiCouple.magiCoupleOverview;

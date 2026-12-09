@@ -1,9 +1,11 @@
-// Future-Account-Ready ProfilePassport Schema (meridian_passport_v1) + Migration from v2 Storage + Safe JSON Backup Codec.
+// ProfilePassport Schema (v2 Multi-Person Roster + v1/legacy Migration + Safe JSON Backup Codec).
 
 import { ENNEAGRAM_CORES, INSTINCT_STACKS, MBTI_TYPES, RELATIONSHIP_CONTEXTS } from "./typology.js";
 
 export const PASSPORT_STORAGE_KEY = "meridian_passport_v1";
 export const LEGACY_V2_STORAGE_KEY = "meridian_almanac_state_v2";
+export const MAX_SAVED_PEOPLE = 30;
+export const MAX_BACKUP_BYTES = 250000;
 
 export function normalizeRelationshipContext(raw) {
   if (raw === "platonic" || raw === "professional" || raw === "romantic") return raw;
@@ -121,107 +123,255 @@ export function hasAtLeastOneActiveMetric(inp) {
   return false;
 }
 
+function generatePersonId() {
+  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createSavedPersonRecord({ id = null, input, provenance, relationshipContext, updatedAt = null } = {}) {
+  const cleanInput = sanitizeInputDraft(input);
+  cleanInput.isSample = false;
+  const cleanId = typeof id === "string" && /^[A-Za-z0-9_-]{2,48}$/.test(id.trim())
+    ? id.trim()
+    : generatePersonId();
+  return {
+    id: cleanId,
+    relationshipContext: normalizeRelationshipContext(relationshipContext),
+    input: cleanInput,
+    provenance: sanitizeProvenance(provenance, cleanInput),
+    updatedAt: typeof updatedAt === "string" && updatedAt ? updatedAt : new Date().toISOString()
+  };
+}
+
+export function sanitizeSavedPeople(rawList, legacyPartner = null, legacyProvB = null, legacyRelCtx = "romantic") {
+  const out = [];
+  const seenIds = new Set();
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (!item || typeof item !== "object") continue;
+      const rawInp = item.input || item;
+      if (rawInp.isSample) continue;
+      const cleanInp = sanitizeInputDraft(rawInp);
+      cleanInp.isSample = false;
+      if (!hasAtLeastOneActiveMetric(cleanInp)) continue;
+      let rec = createSavedPersonRecord({
+        id: item.id,
+        input: cleanInp,
+        provenance: item.provenance,
+        relationshipContext: item.relationshipContext || legacyRelCtx,
+        updatedAt: item.updatedAt
+      });
+      while (seenIds.has(rec.id)) {
+        rec = { ...rec, id: generatePersonId() };
+      }
+      seenIds.add(rec.id);
+      out.push(rec);
+      if (out.length >= MAX_SAVED_PEOPLE) break;
+    }
+  }
+
+  if (out.length === 0 && legacyPartner && typeof legacyPartner === "object" && !legacyPartner.isSample) {
+    const cleanB = sanitizeInputDraft(legacyPartner);
+    cleanB.isSample = false;
+    if (hasAtLeastOneActiveMetric(cleanB)) {
+      out.push(
+        createSavedPersonRecord({
+          id: "p_partner_1",
+          input: cleanB,
+          provenance: legacyProvB,
+          relationshipContext: legacyRelCtx
+        })
+      );
+    }
+  }
+
+  return out;
+}
+
+export function upsertSavedPerson(list, record) {
+  const arr = Array.isArray(list) ? list.map(p => ({ ...p, input: { ...p.input }, provenance: { ...p.provenance } })) : [];
+  const cleanRec = createSavedPersonRecord(record);
+  const idx = arr.findIndex(p => p.id === cleanRec.id);
+  if (idx >= 0) {
+    arr[idx] = cleanRec;
+    return arr;
+  }
+  arr.push(cleanRec);
+  return arr.slice(-MAX_SAVED_PEOPLE);
+}
+
+export function removeSavedPerson(list, personId) {
+  if (!Array.isArray(list)) return [];
+  return list.filter(p => p.id !== personId);
+}
+
+function hydratePassportEnvelope(parsed) {
+  if (!parsed || typeof parsed !== "object") return null;
+  const rawPrimary = parsed.primary || parsed.inputA;
+  if (!rawPrimary || rawPrimary.isSample || !hasAtLeastOneActiveMetric(rawPrimary)) return null;
+
+  const cleanA = sanitizeInputDraft(rawPrimary);
+  cleanA.isSample = false;
+  const provA = sanitizeProvenance(parsed.provenanceA, cleanA);
+
+  const rawPartner = parsed.partner || parsed.inputB;
+  const savedPeople = sanitizeSavedPeople(
+    parsed.savedPeople,
+    rawPartner,
+    parsed.provenanceB,
+    parsed.relationshipContext
+  );
+
+  let activePersonId = typeof parsed.activePersonId === "string" && savedPeople.some(p => p.id === parsed.activePersonId)
+    ? parsed.activePersonId
+    : null;
+  if (!activePersonId && savedPeople.length > 0 && parsed.mode === "couple") {
+    activePersonId = savedPeople[0].id;
+  }
+
+  const activePerson = activePersonId ? savedPeople.find(p => p.id === activePersonId) : null;
+  const mode = parsed.mode === "couple" && activePerson ? "couple" : "solo";
+  const relCtx = activePerson
+    ? activePerson.relationshipContext
+    : normalizeRelationshipContext(parsed.relationshipContext);
+
+  return {
+    schemaVersion: 2,
+    mode,
+    relationshipContext: relCtx,
+    theme: parsed.theme === "parchment" ? "parchment" : "night",
+    inputA: cleanA,
+    inputB: mode === "couple" && activePerson ? activePerson.input : null,
+    provenanceA: provA,
+    provenanceB: mode === "couple" && activePerson ? activePerson.provenance : createEmptyProvenance(),
+    savedPeople,
+    activePersonId
+  };
+}
+
 export function loadSavedPassport() {
   if (typeof localStorage === "undefined") return null;
 
   try {
     const rawV1 = localStorage.getItem(PASSPORT_STORAGE_KEY);
     if (rawV1) {
-      const parsed = JSON.parse(rawV1);
-      if (parsed && parsed.primary && !parsed.primary.isSample && hasAtLeastOneActiveMetric(parsed.primary)) {
-        const cleanA = sanitizeInputDraft(parsed.primary);
-        const cleanB = parsed.partner && !parsed.partner.isSample && hasAtLeastOneActiveMetric(parsed.partner)
-          ? sanitizeInputDraft(parsed.partner)
-          : null;
-        return {
-          schemaVersion: 1,
-          mode: parsed.mode === "couple" && cleanB ? "couple" : "solo",
-          relationshipContext: normalizeRelationshipContext(parsed.relationshipContext),
-          theme: parsed.theme === "parchment" ? "parchment" : "night",
-          inputA: cleanA,
-          inputB: cleanB,
-          provenanceA: sanitizeProvenance(parsed.provenanceA, cleanA),
-          provenanceB: sanitizeProvenance(parsed.provenanceB, cleanB)
-        };
-      }
+      const hydrated = hydratePassportEnvelope(JSON.parse(rawV1));
+      if (hydrated) return hydrated;
     }
   } catch (_e) { /* fall through to v2 migration */ }
 
   try {
     const rawV2 = localStorage.getItem(LEGACY_V2_STORAGE_KEY);
     if (rawV2) {
-      const saved = JSON.parse(rawV2);
-      if (saved && saved.inputA && !saved.inputA.isSample && hasAtLeastOneActiveMetric(saved.inputA)) {
-        const cleanA = sanitizeInputDraft(saved.inputA);
-        const cleanB = saved.inputB && !saved.inputB.isSample && hasAtLeastOneActiveMetric(saved.inputB)
-          ? sanitizeInputDraft(saved.inputB)
-          : null;
-        return {
-          schemaVersion: 1,
-          mode: saved.mode === "couple" && cleanB ? "couple" : "solo",
-          relationshipContext: normalizeRelationshipContext(saved.relationshipContext),
-          theme: saved.theme === "parchment" ? "parchment" : "night",
-          inputA: cleanA,
-          inputB: cleanB,
-          provenanceA: sanitizeProvenance(saved.provenanceA, cleanA),
-          provenanceB: sanitizeProvenance(saved.provenanceB, cleanB)
-        };
-      }
+      const hydrated = hydratePassportEnvelope(JSON.parse(rawV2));
+      if (hydrated) return hydrated;
     }
   } catch (_e) { /* ignore malformed storage */ }
 
   return null;
 }
 
-export function savePassportToStorage({ mode, relationshipContext, theme, inputA, inputB, provenanceA, provenanceB }) {
+export function savePassportToStorage({
+  mode,
+  relationshipContext,
+  theme,
+  inputA,
+  inputB,
+  provenanceA,
+  provenanceB,
+  savedPeople = [],
+  activePersonId = null
+}) {
   if (typeof localStorage === "undefined") return;
   if (!inputA || inputA.isSample) return;
 
-  const cleanB = inputB && !inputB.isSample ? inputB : null;
-  const relCtx = normalizeRelationshipContext(relationshipContext);
+  let roster = sanitizeSavedPeople(savedPeople, null, null, relationshipContext);
+  let resolvedActiveId = activePersonId && roster.some(p => p.id === activePersonId) ? activePersonId : null;
+
+  if (mode === "couple" && inputB && !inputB.isSample && hasAtLeastOneActiveMetric(inputB)) {
+    const rec = createSavedPersonRecord({
+      id: resolvedActiveId || undefined,
+      input: inputB,
+      provenance: provenanceB,
+      relationshipContext
+    });
+    roster = upsertSavedPerson(roster, rec);
+    resolvedActiveId = rec.id;
+  }
+
+  const activePerson = resolvedActiveId ? roster.find(p => p.id === resolvedActiveId) : null;
+  const effMode = mode === "couple" && activePerson ? "couple" : "solo";
+  const relCtx = activePerson
+    ? activePerson.relationshipContext
+    : normalizeRelationshipContext(relationshipContext);
   const safeTheme = theme === "parchment" ? "parchment" : "night";
 
   const passportDoc = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     updatedAt: new Date().toISOString(),
-    mode: mode === "couple" && cleanB ? "couple" : "solo",
+    mode: effMode,
     relationshipContext: relCtx,
     theme: safeTheme,
     primary: inputA,
-    partner: cleanB,
+    partner: effMode === "couple" && activePerson ? activePerson.input : null,
     provenanceA: sanitizeProvenance(provenanceA, inputA),
-    provenanceB: sanitizeProvenance(provenanceB, cleanB)
+    provenanceB: effMode === "couple" && activePerson ? activePerson.provenance : createEmptyProvenance(),
+    savedPeople: roster,
+    activePersonId: resolvedActiveId
   };
 
   try {
     localStorage.setItem(PASSPORT_STORAGE_KEY, JSON.stringify(passportDoc));
-    localStorage.setItem(
-      LEGACY_V2_STORAGE_KEY,
-      JSON.stringify({
-        mode: passportDoc.mode,
-        relationshipContext: relCtx,
-        theme: safeTheme,
-        inputA,
-        inputB: cleanB
-      })
-    );
+    localStorage.removeItem(LEGACY_V2_STORAGE_KEY);
   } catch (_e) {
     // Ignore storage quota / private browsing restrictions
   }
 }
 
-export function serializePassportBackup({ mode, relationshipContext, theme, inputA, inputB, provenanceA, provenanceB }) {
+export function serializePassportBackup({
+  mode,
+  relationshipContext,
+  theme,
+  inputA,
+  inputB,
+  provenanceA,
+  provenanceB,
+  savedPeople = [],
+  activePersonId = null
+}) {
+  let roster = sanitizeSavedPeople(savedPeople, null, null, relationshipContext);
+  let resolvedActiveId = activePersonId && roster.some(p => p.id === activePersonId) ? activePersonId : null;
+
+  if (mode === "couple" && inputB && !inputB.isSample && hasAtLeastOneActiveMetric(inputB)) {
+    const rec = createSavedPersonRecord({
+      id: resolvedActiveId || undefined,
+      input: inputB,
+      provenance: provenanceB,
+      relationshipContext
+    });
+    roster = upsertSavedPerson(roster, rec);
+    resolvedActiveId = rec.id;
+  }
+
+  const activePerson = resolvedActiveId ? roster.find(p => p.id === resolvedActiveId) : null;
+  const effMode = mode === "couple" && activePerson ? "couple" : "solo";
+  const relCtx = activePerson
+    ? activePerson.relationshipContext
+    : RELATIONSHIP_CONTEXTS[normalizeRelationshipContext(relationshipContext)].id;
+
   return JSON.stringify(
     {
-      meridianPassportVersion: 1,
+      meridianPassportVersion: 2,
       exportedAt: new Date().toISOString(),
-      mode: mode === "couple" && inputB && !inputB.isSample ? "couple" : "solo",
-      relationshipContext: RELATIONSHIP_CONTEXTS[normalizeRelationshipContext(relationshipContext)].id,
+      mode: effMode,
+      relationshipContext: relCtx,
       theme: theme === "parchment" ? "parchment" : "night",
       primary: sanitizeInputDraft(inputA),
-      partner: inputB && !inputB.isSample ? sanitizeInputDraft(inputB) : null,
+      partner: effMode === "couple" && activePerson ? activePerson.input : null,
       provenanceA: sanitizeProvenance(provenanceA, inputA),
-      provenanceB: sanitizeProvenance(provenanceB, inputB)
+      provenanceB: effMode === "couple" && activePerson ? activePerson.provenance : createEmptyProvenance(),
+      savedPeople: roster,
+      activePersonId: resolvedActiveId
     },
     null,
     2
@@ -229,7 +379,7 @@ export function serializePassportBackup({ mode, relationshipContext, theme, inpu
 }
 
 export function parsePassportBackup(rawText) {
-  if (typeof rawText !== "string" || rawText.length > 50000) {
+  if (typeof rawText !== "string" || rawText.length > MAX_BACKUP_BYTES) {
     return { ok: false, error: "Backup file is empty or exceeds the maximum safe size." };
   }
   let parsed;
@@ -238,28 +388,16 @@ export function parsePassportBackup(rawText) {
   } catch (_e) {
     return { ok: false, error: "Could not read JSON in that backup file." };
   }
-  if (!parsed || typeof parsed !== "object" || !parsed.primary || typeof parsed.primary !== "object") {
-    return { ok: false, error: "This file does not contain a valid Meridian Profile Passport." };
-  }
-  const cleanA = sanitizeInputDraft(parsed.primary);
-  cleanA.isSample = false;
-  if (!hasAtLeastOneActiveMetric(cleanA)) {
+  const hydrated = hydratePassportEnvelope(parsed);
+  if (!hydrated) {
+    if (!parsed || typeof parsed !== "object" || !parsed.primary || typeof parsed.primary !== "object") {
+      return { ok: false, error: "This file does not contain a valid Meridian Profile Passport." };
+    }
     return { ok: false, error: "Passport backup contains no active birth date or personality metric." };
   }
-  const cleanB = parsed.partner && typeof parsed.partner === "object" ? sanitizeInputDraft(parsed.partner) : null;
-  if (cleanB) cleanB.isSample = false;
-  const validB = cleanB && hasAtLeastOneActiveMetric(cleanB) ? cleanB : null;
 
   return {
     ok: true,
-    passport: {
-      mode: parsed.mode === "couple" && validB ? "couple" : "solo",
-      relationshipContext: normalizeRelationshipContext(parsed.relationshipContext),
-      theme: parsed.theme === "parchment" ? "parchment" : "night",
-      inputA: cleanA,
-      inputB: validB,
-      provenanceA: sanitizeProvenance(parsed.provenanceA, cleanA),
-      provenanceB: sanitizeProvenance(parsed.provenanceB, validB)
-    }
+    passport: hydrated
   };
 }
