@@ -3,11 +3,15 @@
 // Birth Time -> Birth City -> Sky Lens -> MBTI -> Enneagram -> Instincts -> Passport Summary).
 
 import {
+  ASSESSMENT_COUNTS,
   ENNEAGRAM_CORE_SCENARIOS,
+  ENNEAGRAM_TIEBREAKER_ID,
   ENNEAGRAM_WING_SCENARIOS,
   INSTINCT_SCENARIOS,
   MBTI_SCENARIOS,
   buildEnneagramTiebreakerQuestion,
+  getActiveMbtiScenarios,
+  needsEnneagramTiebreaker,
   scoreEnneagramCore,
   scoreEnneagramWing,
   scoreInstinctAssessment,
@@ -99,7 +103,8 @@ export function startOnboardingFlow({
   seedDraftB = null,
   seedProvB = null,
   editingPersonId = null,
-  seedRelationshipContext = null
+  seedRelationshipContext = null,
+  returnAfterConfirm = false
 } = {}) {
   const ob = state.onboarding;
   ob.step = normalizeObStep(step);
@@ -109,7 +114,7 @@ export function startOnboardingFlow({
     ob.step = "mbti";
   }
   const isPersonBAssess = ob.mode === "couple" && ob.slot === "b" && (ob.step === "mbti" || ob.step === "enneagram" || ob.step === "instinct");
-  ob.subMode = isPersonBAssess && subMode === "choose" ? "manual" : subMode;
+  ob.subMode = isPersonBAssess ? "manual" : subMode;
   ob.editingPersonId = editingPersonId || null;
   ob.relationshipContext = normalizeRelationshipContext(seedRelationshipContext || state.relationshipContext);
   ob.error = "";
@@ -121,8 +126,11 @@ export function startOnboardingFlow({
   ob.wingCore = null;
   ob.wingAnswers = {};
   ob.quizResult = null;
+  ob.manualReturnSubMode = "choose";
   ob.selectedManualCore = null;
+  ob.selectedManualWing = "";
   ob.returnView = returnView;
+  ob.returnAfterConfirm = Boolean(returnAfterConfirm);
   _obShowAdvancedGeo = false;
 
   if (seedDraftA) {
@@ -154,7 +162,10 @@ export function startOnboardingFlow({
   if (ob.mode === "couple" && ob.slot === "b" && ob.draftB) {
     ob.draftB.houseSystem = ob.draftA?.houseSystem || state.inputA?.houseSystem || ob.draftB.houseSystem || "placidus";
   }
-  if (activeDraft?.ennCore) ob.selectedManualCore = activeDraft.ennCore;
+  if (activeDraft?.ennCore) {
+    ob.selectedManualCore = activeDraft.ennCore;
+    ob.selectedManualWing = activeDraft.ennWing || "";
+  }
 
   state.viewMode = "onboarding";
   if (!appData.citiesLoaded) {
@@ -915,7 +926,7 @@ function getMetaForAssessmentStep(kind) {
       kicker: "Thinking Style",
       title: isB ? `${name}'s Thinking Style` : "How Your Mind Works",
       explainer: SYSTEM_EXPLAINERS.mbti,
-      quizLabel: "6 Quick Forced Choices (~60 sec)",
+      quizLabel: `${ASSESSMENT_COUNTS.mbti.labelRange} Everyday Scenarios (~60 sec)`,
       manualLabel: "Pick From All 16 Types",
       currentVal: d.mbti ? `${d.mbti} (${MBTI_TYPES[d.mbti]?.title || ""})` : ""
     },
@@ -923,7 +934,7 @@ function getMetaForAssessmentStep(kind) {
       kicker: "Core Drive",
       title: isB ? `${name}'s Core Drive` : "What Drives You Under Pressure",
       explainer: SYSTEM_EXPLAINERS.enneagram,
-      quizLabel: "5 Core Checks + 1 Wing (~60 sec)",
+      quizLabel: `${ASSESSMENT_COUNTS.enneagram.labelRange} Scenarios (~60 sec)`,
       manualLabel: "Pick From Types 1 to 9 + Wing",
       currentVal: d.ennCore ? (d.ennWing || `Type ${d.ennCore}`) : ""
     },
@@ -931,7 +942,7 @@ function getMetaForAssessmentStep(kind) {
       kicker: "Instinctual Drives",
       title: isB ? `${name}'s Instinctual Drives` : "Where Attention Goes First",
       explainer: SYSTEM_EXPLAINERS.instincts,
-      quizLabel: "4 Priority Choices (~45 sec)",
+      quizLabel: `${ASSESSMENT_COUNTS.instinct.labelRange} Most / Least Scenes (~60 sec)`,
       manualLabel: "Pick Your 2-Drive Stack",
       currentVal: d.instinct ? `${INSTINCT_STACKS[d.instinct]?.label || d.instinct}` : ""
     }
@@ -954,26 +965,21 @@ function renderAssessmentOrPickerStep(kind) {
     return `
       <div class="onboarding-center-wrap">
         <div class="onboarding-card stack-md">
-          <div class="divider-bottom flex-between">
-            <div>
-              <div class="kicker-upper" style="color:var(--accent);">${escHtml(m.kicker)}</div>
-              <h2 class="editorial-serif ob-question-title" style="margin-top:3px;">${escHtml(m.title)}</h2>
-              ${m.currentVal ? `<div class="city-status-ok" style="margin-top:6px;">Currently selected: ${escHtml(m.currentVal)}</div>` : ""}
-            </div>
-            <button type="button" data-onboard-action="skip-metric" data-kind="${kind}" class="btn-quiet-sm">
-              Skip &rarr;
-            </button>
+          <div class="divider-bottom">
+            <div class="kicker-upper" style="color:var(--accent);">${escHtml(m.kicker)}</div>
+            <h2 class="editorial-serif ob-question-title" style="margin-top:3px;">${escHtml(m.title)}</h2>
+            ${m.currentVal ? `<div class="city-status-ok" style="margin-top:6px;">Currently selected: ${escHtml(m.currentVal)}</div>` : ""}
           </div>
 
           <div class="quiet-note">
-            <strong style="color:var(--ink);">${escHtml(m.explainer.title)}:</strong> ${escHtml(m.explainer.summary)} ${escHtml(m.explainer.tip)}
+            ${escHtml(m.explainer.summary)}
           </div>
 
           <div class="cards-grid-2">
             <button type="button" data-onboard-action="start-quiz" data-kind="${kind}" class="entry-choice-card text-left-btn stack-sm" style="border-color:color-mix(in srgb, var(--accent) 40%, var(--border));">
               <div class="kicker-upper" style="color:var(--accent);">Guided Assessment</div>
               <strong class="editorial-serif" style="font-size:1.2rem;">Help Me Find It</strong>
-              <span style="font-size:0.84rem;color:var(--ink-muted);line-height:1.5;">${escHtml(m.quizLabel)}. Concrete everyday choices, one question at a time.</span>
+              <span style="font-size:0.84rem;color:var(--ink-muted);line-height:1.5;">${escHtml(m.quizLabel)}. Real-life situations in plain English, one scene at a time.</span>
               <span class="btn-text-link">Start Scenarios &rarr;</span>
             </button>
 
@@ -987,9 +993,13 @@ function renderAssessmentOrPickerStep(kind) {
 
           <div class="divider-top flex-between">
             <button type="button" data-onboard-action="step-back" class="btn-quiet-sm">&larr; Back</button>
-            <button type="button" data-onboard-action="skip-metric" data-kind="${kind}" class="btn-text-link" style="color:var(--ink-muted);">
-              Skip for now &rarr;
-            </button>
+            ${m.currentVal
+              ? `<button type="button" data-onboard-action="keep-metric" data-kind="${kind}" class="btn-primary">
+                  Keep Current &rarr;
+                </button>`
+              : `<button type="button" data-onboard-action="skip-metric" data-kind="${kind}" class="btn-text-link" style="color:var(--ink-muted);">
+                  Skip for now &rarr;
+                </button>`}
           </div>
         </div>
       </div>
@@ -1007,42 +1017,75 @@ function renderAssessmentOrPickerStep(kind) {
   return renderManualPickerView(kind, m, d, prov);
 }
 
+function getEnneagramPhaseInfo(ob) {
+  const coreCount = ENNEAGRAM_CORE_SCENARIOS.length;
+  const baseAnswers = { ...(ob.quizAnswers || {}) };
+  delete baseAnswers[ENNEAGRAM_TIEBREAKER_ID];
+  const preTieRes = scoreEnneagramCore(baseAnswers);
+  const answeredCoreCount = ENNEAGRAM_CORE_SCENARIOS.filter(q => Boolean(baseAnswers[q.id])).length;
+  const needsTie = answeredCoreCount < coreCount ? true : needsEnneagramTiebreaker(preTieRes);
+  const wingCursor = needsTie ? coreCount + 1 : coreCount;
+  const totalSteps = wingCursor + 1;
+  return { coreCount, preTieRes, needsTie, wingCursor, totalSteps };
+}
+
 function getQuizQuestionState(kind, m) {
   const ob = state.onboarding;
   let qObj = null;
   let totalSteps = 0;
   let curNum = 1;
   let isWingPhase = false;
+  let badgeText = "";
+  let progressRatio = 0.1;
 
   if (kind === "mbti") {
-    totalSteps = MBTI_SCENARIOS.length;
+    const activeQs = getActiveMbtiScenarios(ob.quizAnswers);
+    const baseCount = ASSESSMENT_COUNTS.mbti.base;
+    totalSteps = activeQs.length;
     curNum = ob.quizCursor + 1;
-    qObj = MBTI_SCENARIOS[ob.quizCursor];
+    qObj = activeQs[ob.quizCursor];
+    if (ob.quizCursor < baseCount) {
+      badgeText = `Question ${curNum} of ${baseCount}`;
+      progressRatio = 0.08 + (curNum / baseCount) * 0.76;
+    } else {
+      const tbIdx = ob.quizCursor - baseCount + 1;
+      const tbTotal = Math.max(1, activeQs.length - baseCount);
+      badgeText = `Tiebreaker ${tbIdx} of ${tbTotal}`;
+      progressRatio = 0.84 + (tbIdx / tbTotal) * 0.16;
+    }
   } else if (kind === "instinct") {
     totalSteps = INSTINCT_SCENARIOS.length;
     curNum = ob.quizCursor + 1;
     qObj = INSTINCT_SCENARIOS[ob.quizCursor];
+    badgeText = `Question ${curNum} of ${totalSteps}`;
+    progressRatio = curNum / Math.max(1, totalSteps);
   } else if (kind === "enneagram") {
-    const coreCount = ENNEAGRAM_CORE_SCENARIOS.length;
-    totalSteps = coreCount + 2;
-    if (ob.quizCursor < coreCount) {
+    const info = getEnneagramPhaseInfo(ob);
+    totalSteps = info.totalSteps;
+    if (ob.quizCursor < info.coreCount) {
       curNum = ob.quizCursor + 1;
       qObj = ENNEAGRAM_CORE_SCENARIOS[ob.quizCursor];
-    } else if (ob.quizCursor === coreCount) {
-      curNum = coreCount + 1;
+      badgeText = `Question ${curNum} of ${info.coreCount}`;
+      progressRatio = 0.10 + (curNum / info.coreCount) * 0.66;
+    } else if (info.needsTie && ob.quizCursor === info.coreCount) {
+      curNum = info.coreCount + 1;
       if (!ob.tiebreakerQuestion) {
-        const coreRes = scoreEnneagramCore(ob.quizAnswers);
-        ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(coreRes.rankedCores);
+        ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(info.preTieRes.rankedCores);
       }
       qObj = ob.tiebreakerQuestion;
+      badgeText = "Tiebreaker";
+      progressRatio = 0.88;
     } else {
       isWingPhase = true;
-      const wingQs = ENNEAGRAM_WING_SCENARIOS[ob.wingCore || 5] || [];
-      curNum = coreCount + 2;
+      const wingQs = ENNEAGRAM_WING_SCENARIOS[ob.wingCore || info.preTieRes.topCore.num || 5] || [];
+      curNum = totalSteps;
       qObj = wingQs[0];
+      badgeText = "Final Style Check";
+      progressRatio = 1.0;
     }
   }
-  return { qObj, totalSteps, curNum, isWingPhase, m };
+  progressRatio = Math.max(0.05, Math.min(1, progressRatio));
+  return { qObj, totalSteps, curNum, isWingPhase, badgeText, progressRatio, m };
 }
 
 function renderQuizQuestionSlotHtml(kind, qState) {
@@ -1050,28 +1093,54 @@ function renderQuizQuestionSlotHtml(kind, qState) {
   const { qObj, isWingPhase } = qState;
   if (!qObj) return "";
   const existingAns = isWingPhase ? ob.wingAnswers[qObj.id] : ob.quizAnswers[qObj.id];
+  const isRank2 = qObj.mode === "rank2";
+  const rankObj = isRank2 && existingAns && typeof existingAns === "object"
+    ? existingAns
+    : { most: "", least: "" };
+  const rankHint = isRank2
+    ? (rankObj.most && rankObj.least
+        ? "Tap Most or Least to clear a pick, or tap the third option to pick it as Most."
+        : rankObj.most
+          ? "Step 2 of 2: Now tap what sounds LEAST like you (or tap your first pick to undo)."
+          : "Step 1 of 2: Tap what sounds MOST like you first, then what sounds LEAST like you.")
+    : (qObj.whyHint || "");
 
   return `
     <div class="stack-md">
       <div class="stack-xs">
         <h3 class="editorial-serif" style="margin:0;font-size:1.38rem;line-height:1.3;">${escHtml(qObj.prompt)}</h3>
-        ${qObj.whyHint ? `<p class="subtitle-muted" style="font-size:0.82rem;">${escHtml(qObj.whyHint)}</p>` : ""}
+        ${rankHint ? `<p class="subtitle-muted" style="font-size:0.82rem;${isRank2 && rankObj.most && !rankObj.least ? "color:var(--accent);font-weight:600;" : ""}">${escHtml(rankHint)}</p>` : ""}
       </div>
 
       <div class="stack-sm">
         ${qObj.options.map((opt, idx) => {
           const valKey = isWingPhase ? opt.wing : opt.id;
-          const active = existingAns === valKey;
+          const isMost = isRank2 && rankObj.most === valKey;
+          const isLeast = isRank2 && rankObj.least === valKey;
+          const active = isRank2 ? (isMost || isLeast) : (existingAns === valKey);
+          const badgeHtml = isMost
+            ? `<span class="tag-badge tag-accent" style="margin-left:auto;flex-shrink:0;">Most</span>`
+            : isLeast
+              ? `<span class="tag-badge" style="margin-left:auto;flex-shrink:0;">Least</span>`
+              : "";
           return `
             <button type="button" data-onboard-action="answer-quiz" data-kind="${kind}" data-wing="${isWingPhase ? "1" : "0"}"
               data-qid="${escAttr(qObj.id)}" data-val="${escAttr(valKey)}"
               class="scenario-option-btn ${active ? "active" : ""}">
               <span class="scenario-letter">${String.fromCharCode(65 + idx)}</span>
               <span style="font-size:0.92rem;line-height:1.48;color:var(--ink);">${escHtml(opt.text)}</span>
+              ${badgeHtml}
             </button>
           `;
         }).join("")}
       </div>
+      ${isRank2 && rankObj.most && rankObj.least
+        ? `<div class="flex-between" style="justify-content:flex-end;">
+            <button type="button" data-onboard-action="instinct-next" class="btn-primary">
+              ${ob.quizCursor + 1 < INSTINCT_SCENARIOS.length ? "Keep &amp; Next &rarr;" : "Keep &amp; See Result &rarr;"}
+            </button>
+          </div>`
+        : ""}
     </div>
   `;
 }
@@ -1079,22 +1148,21 @@ function renderQuizQuestionSlotHtml(kind, qState) {
 function renderScenarioQuizView(kind, m) {
   const ob = state.onboarding;
   const qState = getQuizQuestionState(kind, m);
-  const { qObj, totalSteps, curNum, isWingPhase } = qState;
+  const { qObj, isWingPhase, badgeText, progressRatio } = qState;
   if (!qObj) return "";
-  const ratio = Math.max(0.05, Math.min(1, curNum / totalSteps));
 
   return `
     <div class="ob-question-wrap">
       <div class="ob-question-card stack-md">
         <div class="flex-between">
           <span id="obQuizPhaseTitle" class="kicker-upper" style="color:var(--accent);">
-            ${escHtml(m.title)} \u00B7 ${isWingPhase ? `Wing Check for Type ${ob.wingCore}` : escHtml(qObj.chapter || "Scenario")}
+            ${escHtml(m.title)} \u00B7 ${isWingPhase ? "Fine-Tuning Your Style" : escHtml(qObj.chapter || "Scenario")}
           </span>
-          <span id="obQuizCountBadge" class="tag-badge">Question ${curNum} of ${totalSteps}</span>
+          <span id="obQuizCountBadge" class="tag-badge">${escHtml(badgeText)}</span>
         </div>
 
         <div class="ob-progress-track" aria-hidden="true">
-          <div id="obQuizProgressFill" class="ob-progress-fill" style="transform:scaleX(${ratio.toFixed(4)});"></div>
+          <div id="obQuizProgressFill" class="ob-progress-fill" style="transform:scaleX(${progressRatio.toFixed(4)});"></div>
         </div>
 
         <div id="obQuizQuestionSlot">${renderQuizQuestionSlotHtml(kind, qState)}</div>
@@ -1121,39 +1189,72 @@ function renderAssessmentResultView(kind) {
 
   if (kind === "mbti") {
     const top = res.topMatch;
-    const alt = res.runnerUp;
+    const alt = res.hasCloseRunnerUp ? res.runnerUp : null;
+    const axisBreakdown = Array.isArray(res.axisBreakdown) ? res.axisBreakdown : [];
+    const narrowest = Array.isArray(res.narrowAxes) && res.narrowAxes.length ? res.narrowAxes[0] : null;
+    const cards = alt
+      ? [
+          { t: top, badge: "Closest Match", primary: true },
+          { t: alt, badge: "Close Runner-Up", primary: false }
+        ]
+      : [{ t: top, badge: "Clear Match", primary: true }];
+    const subtitleText = alt && narrowest
+      ? `Closest call: ${narrowest.pairLabel}. Compare both options side by side and choose whichever fits best.`
+      : "Every pair leaned clearly in one direction across your answers. Confirm below or browse all 16 types.";
+
     return `
       <div class="onboarding-center-wrap">
         <div class="onboarding-card stack-md">
           <div class="divider-bottom">
             <div class="kicker-upper" style="color:var(--earth);">Assessment Result \u00B7 Confirm Fit</div>
-            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">Closest Thinking Style Match</h2>
-            <p class="subtitle-muted">Read the top two side by side and choose whichever fits everyday life best.</p>
+            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">${alt ? "Closest Thinking Style Match" : "Clear Thinking Style Match"}</h2>
+            <p class="subtitle-muted">${escHtml(subtitleText)}</p>
           </div>
 
-          <div class="cards-grid-2">
-            ${[
-              { t: top, badge: "Closest Match", primary: true },
-              { t: alt, badge: "Close Runner-Up", primary: false }
-            ].map(c => `
-              <div class="entry-choice-card stack-sm" style="${c.primary ? "border-color:var(--accent);" : ""}">
-                <div class="flex-between">
-                  <strong class="editorial-serif" style="font-size:1.35rem;color:var(--accent);">${escHtml(c.t.code)}</strong>
-                  <span class="tag-badge ${c.primary ? "tag-accent" : ""}">${escHtml(c.badge)}</span>
+          ${axisBreakdown.length
+            ? `<div class="preview-banner stack-xs">
+                <div class="kicker-upper">How Each Pair Leaned</div>
+                <div class="flex-wrap-gap">
+                  ${axisBreakdown.map(ax => `
+                    <span class="tag-badge ${ax.isClose ? "" : "tag-accent"}">
+                      ${escHtml(ax.winnerLabel)} (${ax.isClose ? "Close 2-1" : "Clear"})
+                    </span>
+                  `).join("")}
                 </div>
-                <div style="font-weight:600;font-size:0.94rem;">${escHtml(c.t.title)}</div>
-                <div class="meta-line" style="font-size:0.76rem;">Habits: ${escHtml(c.t.stack.join(" \u00B7 "))}</div>
-                <p style="margin:0;font-size:0.86rem;line-height:1.55;color:var(--ink-muted);">${escHtml(c.t.everydayCheck)}</p>
-                <button type="button" data-onboard-action="confirm-quiz" data-kind="mbti" data-val="${escAttr(c.t.code)}"
-                  class="${c.primary ? "btn-primary" : "btn-quiet"}" style="margin-top:auto;">
-                  Use ${escHtml(c.t.code)} &rarr;
-                </button>
-              </div>
-            `).join("")}
+              </div>`
+            : ""}
+
+          <div class="${alt ? "cards-grid-2" : "stack-sm"}">
+            ${cards.map(c => {
+              const [l0, l1, l2, l3] = c.t.code.split("");
+              const plainAxes = [
+                l0 === "E" ? "Outward" : "Inward",
+                l1 === "S" ? "Concrete Details" : "Big-Picture Patterns",
+                l2 === "T" ? "Logic First" : "People First",
+                l3 === "J" ? "Settled Plans" : "Open Plans"
+              ].join(" \u00B7 ");
+              return `
+                <div class="entry-choice-card stack-sm" style="${c.primary ? "border-color:var(--accent);" : ""}">
+                  <div class="flex-between">
+                    <strong class="editorial-serif" style="font-size:1.22rem;color:var(--accent);">${escHtml(c.t.title)}</strong>
+                    <span class="tag-badge ${c.primary ? "tag-accent" : ""}">${escHtml(c.badge)}</span>
+                  </div>
+                  <div class="meta-line" style="font-size:0.78rem;">${escHtml(c.t.code)} \u00B7 ${escHtml(plainAxes)}</div>
+                  <p style="margin:0;font-size:0.86rem;line-height:1.55;color:var(--ink-muted);">${escHtml(c.t.everydayCheck)}</p>
+                  <button type="button" data-onboard-action="confirm-quiz" data-kind="mbti" data-val="${escAttr(c.t.code)}"
+                    class="${c.primary ? "btn-primary" : "btn-quiet"}" style="margin-top:auto;">
+                    Use ${escHtml(c.t.title)} (${escHtml(c.t.code)}) &rarr;
+                  </button>
+                </div>
+              `;
+            }).join("")}
           </div>
 
           <div class="divider-top flex-between">
-            <button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-quiet-sm">Retake Questions</button>
+            <div class="flex-wrap-gap">
+              <button type="button" data-onboard-action="result-back" data-kind="mbti" class="btn-quiet-sm">&larr; Last Question</button>
+              <button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-text-link" style="font-size:0.8rem;color:var(--ink-muted);">Retake All</button>
+            </div>
             <button type="button" data-onboard-action="start-manual" data-kind="mbti" class="btn-text-link">View All 16 Types</button>
           </div>
         </div>
@@ -1172,9 +1273,9 @@ function renderAssessmentResultView(kind) {
       <div class="onboarding-center-wrap">
         <div class="onboarding-card stack-md">
           <div class="divider-bottom">
-            <div class="kicker-upper" style="color:var(--earth);">Enneagram Match &amp; Wing Accent</div>
-            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">Confirm Core Motivation &amp; Wing</h2>
-            <p class="subtitle-muted">Pick the closest fit below, then adjust or skip the wing accent if desired.</p>
+            <div class="kicker-upper" style="color:var(--earth);">Core Drive Result \u00B7 Confirm Fit</div>
+            <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">Confirm Core Motivation &amp; Style</h2>
+            <p class="subtitle-muted">Pick the description that fits best, then keep or change the optional style flavor below.</p>
           </div>
 
           <div class="cards-grid-2">
@@ -1187,10 +1288,9 @@ function renderAssessmentResultView(kind) {
                 <button type="button" data-onboard-action="pick-result-core" data-core="${item.c.num}"
                   class="entry-choice-card text-left-btn stack-xs" style="${sel ? "border-color:var(--accent);background:var(--accent-soft);" : ""}">
                   <div class="flex-between" style="width:100%;">
-                    <strong class="editorial-serif" style="font-size:1.18rem;color:var(--accent);">Type ${item.c.num}</strong>
+                    <strong class="editorial-serif" style="font-size:1.14rem;color:var(--accent);">${escHtml(item.c.name)}</strong>
                     <span class="tag-badge ${sel ? "tag-accent" : ""}">${escHtml(item.label)}</span>
                   </div>
-                  <div style="font-weight:600;font-size:0.92rem;">${escHtml(item.c.name)}</div>
                   <p style="margin:0;font-size:0.84rem;line-height:1.5;color:var(--ink-muted);">${escHtml(item.c.coreDrive)}</p>
                 </button>
               `;
@@ -1199,17 +1299,17 @@ function renderAssessmentResultView(kind) {
 
           ${wings.length
             ? `<div class="preview-banner stack-xs">
-                <div class="kicker-upper">Wing Accent for Type ${selectedCoreNum} (Optional)</div>
-                <div class="flex-wrap-gap">
+                <div class="kicker-upper">Optional Style Flavor for Type ${selectedCoreNum}</div>
+                <div class="stack-xs">
                   ${wings.map(w => `
                     <button type="button" data-onboard-action="set-result-wing" data-wing="${escAttr(w)}"
-                      class="seg-clean-btn ${res.selectedWing === w ? "active" : ""}" style="border:1px solid var(--border-strong);">
-                      ${escHtml(w)} \u00B7 ${escHtml(WING_HINTS[w].split(",")[0])}
+                      class="seg-clean-btn ${res.selectedWing === w ? "active" : ""}" style="border:1px solid var(--border-strong);text-align:left;padding:8px 12px;width:100%;">
+                      <strong>${escHtml(w)}</strong> \u00B7 ${escHtml(WING_HINTS[w])}
                     </button>
                   `).join("")}
                   <button type="button" data-onboard-action="set-result-wing" data-wing=""
-                    class="seg-clean-btn ${!res.selectedWing ? "active" : ""}" style="border:1px solid var(--border-strong);">
-                    Balanced / Skip Wing
+                    class="seg-clean-btn ${!res.selectedWing ? "active" : ""}" style="border:1px solid var(--border-strong);text-align:left;padding:8px 12px;width:100%;">
+                    Balanced / Skip Optional Flavor
                   </button>
                 </div>
               </div>`
@@ -1217,7 +1317,8 @@ function renderAssessmentResultView(kind) {
 
           <div class="divider-top flex-between">
             <div class="flex-wrap-gap">
-              <button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-quiet-sm">Retake</button>
+              <button type="button" data-onboard-action="result-back" data-kind="enneagram" class="btn-quiet-sm">&larr; Last Question</button>
+              <button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-text-link" style="font-size:0.8rem;color:var(--ink-muted);">Retake All</button>
               <button type="button" data-onboard-action="start-manual" data-kind="enneagram" class="btn-text-link">All 9 Types</button>
             </div>
             <button type="button" data-onboard-action="confirm-quiz" data-kind="enneagram" data-val="${selectedCoreNum}" class="btn-primary">
@@ -1230,39 +1331,48 @@ function renderAssessmentResultView(kind) {
   }
 
   const topSt = res.topStack;
-  const altSt = res.runnerUpStack;
+  const altSt = res.hasCloseRunnerUp ? res.runnerUpStack : null;
   const blindMeta = INSTINCT_DRIVE_META[res.blindSpot];
+  const instCards = altSt
+    ? [
+        { st: topSt, badge: "Closest Match", primary: true },
+        { st: altSt, badge: "Close Runner-Up", primary: false }
+      ]
+    : [{ st: topSt, badge: "Clear Match", primary: true }];
   return `
     <div class="onboarding-center-wrap">
       <div class="onboarding-card stack-md">
         <div class="divider-bottom">
           <div class="kicker-upper" style="color:var(--earth);">Everyday Priorities Result</div>
-          <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">Attention Stack</h2>
-          <p class="subtitle-muted">Likely blind spot: ${escHtml(blindMeta.shortName)}, ${escHtml(blindMeta.blindTell)}</p>
+          <h2 class="editorial-serif" style="margin:2px 0 0;font-size:1.5rem;">Where Your Attention Goes First</h2>
+          <p class="subtitle-muted">Likely blind spot: ${escHtml(blindMeta.shortName)}. ${escHtml(blindMeta.blindTell)}</p>
         </div>
 
-        <div class="cards-grid-2">
-          ${[
-            { st: topSt, badge: "Closest Match", primary: true },
-            { st: altSt, badge: "Close Runner-Up", primary: false }
-          ].map(item => `
-            <div class="entry-choice-card stack-sm" style="${item.primary ? "border-color:var(--accent);" : ""}">
-              <div class="flex-between">
-                <strong class="editorial-serif" style="font-size:1.22rem;color:var(--accent);">${escHtml(item.st.code)}</strong>
-                <span class="tag-badge ${item.primary ? "tag-accent" : ""}">${escHtml(item.badge)}</span>
+        <div class="${altSt ? "cards-grid-2" : "stack-sm"}">
+          ${instCards.map(item => {
+            const plainTitle = item.st.label.split("\u00B7")[1]?.trim() || item.st.label;
+            return `
+              <div class="entry-choice-card stack-sm" style="${item.primary ? "border-color:var(--accent);" : ""}">
+                <div class="flex-between">
+                  <strong class="editorial-serif" style="font-size:1.18rem;color:var(--accent);">${escHtml(plainTitle)}</strong>
+                  <span class="tag-badge ${item.primary ? "tag-accent" : ""}">${escHtml(item.badge)}</span>
+                </div>
+                <div class="meta-line" style="font-size:0.76rem;">Shorthand: ${escHtml(item.st.code)}</div>
+                <p style="margin:0;font-size:0.84rem;line-height:1.5;color:var(--ink-muted);">${escHtml(item.st.sub)}</p>
+                <button type="button" data-onboard-action="confirm-quiz" data-kind="instinct" data-val="${escAttr(item.st.code)}"
+                  class="${item.primary ? "btn-primary" : "btn-quiet"}" style="margin-top:auto;">
+                  Use ${escHtml(plainTitle)} &rarr;
+                </button>
               </div>
-              <div style="font-weight:600;font-size:0.9rem;">${escHtml(item.st.label)}</div>
-              <p style="margin:0;font-size:0.84rem;line-height:1.5;color:var(--ink-muted);">${escHtml(item.st.sub)}</p>
-              <button type="button" data-onboard-action="confirm-quiz" data-kind="instinct" data-val="${escAttr(item.st.code)}"
-                class="${item.primary ? "btn-primary" : "btn-quiet"}" style="margin-top:auto;">
-                Use ${escHtml(item.st.code)} &rarr;
-              </button>
-            </div>
-          `).join("")}
+            `;
+          }).join("")}
         </div>
 
         <div class="divider-top flex-between">
-          <button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-quiet-sm">Retake Questions</button>
+          <div class="flex-wrap-gap">
+            <button type="button" data-onboard-action="result-back" data-kind="instinct" class="btn-quiet-sm">&larr; Last Question</button>
+            <button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-text-link" style="font-size:0.8rem;color:var(--ink-muted);">Retake All</button>
+          </div>
           <button type="button" data-onboard-action="start-manual" data-kind="instinct" class="btn-text-link">View All 6 Stacks</button>
         </div>
       </div>
@@ -1277,6 +1387,10 @@ function renderManualPickerView(kind, m, d) {
   const saveNowBtnHtml = canSavePersonB
     ? `<button type="button" data-onboard-action="save-person-b-home" class="btn-quiet-sm">Save &amp; Return Home</button>`
     : "";
+  const canReturnToQuiz = !isPersonB && (ob.manualReturnSubMode === "quiz" || ob.manualReturnSubMode === "result");
+  const returnQuizLabel = ob.manualReturnSubMode === "result" ? "Return to Result" : "Return to Quiz";
+  const backAction = isPersonB ? "step-back" : (canReturnToQuiz ? "back-from-manual" : "back-to-choose");
+  const backLabel = canReturnToQuiz ? `&larr; ${returnQuizLabel}` : "&larr; Back";
 
   if (kind === "mbti") {
     return `
@@ -1290,7 +1404,9 @@ function renderManualPickerView(kind, m, d) {
             </div>
             ${isPersonB
               ? saveNowBtnHtml
-              : `<button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-quiet-sm">Take 6 Questions Instead</button>`}
+              : (canReturnToQuiz
+                  ? `<button type="button" data-onboard-action="back-from-manual" class="btn-quiet-sm">&larr; ${returnQuizLabel}</button>`
+                  : `<button type="button" data-onboard-action="start-quiz" data-kind="mbti" class="btn-quiet-sm">Take ${ASSESSMENT_COUNTS.mbti.shortRange} Instead</button>`)}
           </div>
 
           <div class="type-grid-4">
@@ -1311,8 +1427,8 @@ function renderManualPickerView(kind, m, d) {
           </div>
 
           <div class="divider-top flex-between">
-            <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="mbti" class="btn-quiet-sm">&larr; Back</button>
-            <button type="button" data-onboard-action="skip-metric" data-kind="mbti" class="btn-text-link" style="color:var(--ink-muted);">Skip Myers-Briggs &rarr;</button>
+            <button type="button" data-onboard-action="${backAction}" data-kind="mbti" class="btn-quiet-sm">${backLabel}</button>
+            <button type="button" data-onboard-action="${d.mbti ? "keep-metric" : "skip-metric"}" data-kind="mbti" class="btn-text-link" style="color:var(--ink-muted);">${d.mbti ? "Keep Current &rarr;" : "Skip Myers-Briggs &rarr;"}</button>
           </div>
         </div>
       </div>
@@ -1321,6 +1437,7 @@ function renderManualPickerView(kind, m, d) {
 
   if (kind === "enneagram") {
     const selCore = ob.selectedManualCore || d.ennCore || null;
+    const selWing = ob.selectedManualCore ? (ob.selectedManualWing || "") : (d.ennWing || "");
     const wings = selCore && ENNEAGRAM_CORES[selCore] ? ENNEAGRAM_CORES[selCore].wings : [];
     return `
       <div class="onboarding-center-wrap">
@@ -1333,7 +1450,9 @@ function renderManualPickerView(kind, m, d) {
             </div>
             ${isPersonB
               ? saveNowBtnHtml
-              : `<button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-quiet-sm">Take 6 Questions Instead</button>`}
+              : (canReturnToQuiz
+                  ? `<button type="button" data-onboard-action="back-from-manual" class="btn-quiet-sm">&larr; ${returnQuizLabel}</button>`
+                  : `<button type="button" data-onboard-action="start-quiz" data-kind="enneagram" class="btn-quiet-sm">Take ${ASSESSMENT_COUNTS.enneagram.shortRange} Instead</button>`)}
           </div>
 
           <div class="enn-grid-3">
@@ -1359,12 +1478,12 @@ function renderManualPickerView(kind, m, d) {
                 <div class="flex-wrap-gap">
                   ${wings.map(w => `
                     <button type="button" data-onboard-action="pick-manual-wing" data-wing="${w}"
-                      class="seg-clean-btn ${d.ennWing === w ? "active" : ""}" style="border:1px solid var(--border-strong);">
+                      class="seg-clean-btn ${selWing === w ? "active" : ""}" style="border:1px solid var(--border-strong);">
                       ${escHtml(w)} \u00B7 ${escHtml(WING_HINTS[w])}
                     </button>
                   `).join("")}
                   <button type="button" data-onboard-action="pick-manual-wing" data-wing=""
-                    class="seg-clean-btn ${!d.ennWing ? "active" : ""}" style="border:1px solid var(--border-strong);">
+                    class="seg-clean-btn ${!selWing ? "active" : ""}" style="border:1px solid var(--border-strong);">
                     Balanced / Skip Wing
                   </button>
                 </div>
@@ -1372,9 +1491,9 @@ function renderManualPickerView(kind, m, d) {
             : ""}
 
           <div class="divider-top flex-between">
-            <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="enneagram" class="btn-quiet-sm">&larr; Back</button>
+            <button type="button" data-onboard-action="${backAction}" data-kind="enneagram" class="btn-quiet-sm">${backLabel}</button>
             <div class="flex-wrap-gap">
-              <button type="button" data-onboard-action="skip-metric" data-kind="enneagram" class="btn-text-link" style="color:var(--ink-muted);">Skip Enneagram</button>
+              <button type="button" data-onboard-action="${d.ennCore ? "keep-metric" : "skip-metric"}" data-kind="enneagram" class="btn-text-link" style="color:var(--ink-muted);">${d.ennCore ? "Keep Current" : "Skip Enneagram"}</button>
               ${selCore
                 ? `<button type="button" data-onboard-action="save-manual-enn" class="btn-primary">Continue &rarr;</button>`
                 : ""}
@@ -1396,7 +1515,9 @@ function renderManualPickerView(kind, m, d) {
           </div>
           ${isPersonB
             ? saveNowBtnHtml
-            : `<button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-quiet-sm">Take 4 Questions Instead</button>`}
+            : (canReturnToQuiz
+                ? `<button type="button" data-onboard-action="back-from-manual" class="btn-quiet-sm">&larr; ${returnQuizLabel}</button>`
+                : `<button type="button" data-onboard-action="start-quiz" data-kind="instinct" class="btn-quiet-sm">Take ${ASSESSMENT_COUNTS.instinct.shortRange} Instead</button>`)}
         </div>
 
         <div class="cards-grid-2">
@@ -1416,9 +1537,9 @@ function renderManualPickerView(kind, m, d) {
         ${ob.error ? `<div class="error-banner" role="alert">${escHtml(ob.error)}</div>` : ""}
 
         <div class="divider-top flex-between">
-          <button type="button" data-onboard-action="${isPersonB ? "step-back" : "back-to-choose"}" data-kind="instinct" class="btn-quiet-sm">&larr; Back</button>
-          <button type="button" data-onboard-action="skip-metric" data-kind="instinct" class="${isPersonB ? "btn-primary" : "btn-text-link"}" style="${isPersonB ? "" : "color:var(--ink-muted);"}">
-            ${isPersonB ? "Finish &amp; Return Home &rarr;" : "Skip Drives &rarr;"}
+          <button type="button" data-onboard-action="${backAction}" data-kind="instinct" class="btn-quiet-sm">${backLabel}</button>
+          <button type="button" data-onboard-action="${d.instinct && !isPersonB ? "keep-metric" : "skip-metric"}" data-kind="instinct" class="${isPersonB ? "btn-primary" : "btn-text-link"}" style="${isPersonB ? "" : "color:var(--ink-muted);"}">
+            ${isPersonB ? "Finish &amp; Return Home &rarr;" : (d.instinct ? "Keep Current &rarr;" : "Skip Drives &rarr;")}
           </button>
         </div>
       </div>
@@ -1627,23 +1748,22 @@ export function renderOnboardingScreen() {
   ) {
     const m = getMetaForAssessmentStep(ob.step);
     const qState = getQuizQuestionState(ob.step, m);
-    const ratio = Math.max(0.05, Math.min(1, qState.curNum / qState.totalSteps));
     const phaseEl = document.getElementById("obQuizPhaseTitle");
     const countEl = document.getElementById("obQuizCountBadge");
     const fillEl = document.getElementById("obQuizProgressFill");
     const qSlot = document.getElementById("obQuizQuestionSlot");
     if (phaseEl) {
-      phaseEl.textContent = `${m.title} \u00B7 ${qState.isWingPhase ? `Wing Check for Type ${ob.wingCore}` : (qState.qObj?.chapter || "Scenario")}`;
+      phaseEl.textContent = `${m.title} \u00B7 ${qState.isWingPhase ? "Fine-Tuning Your Style" : (qState.qObj?.chapter || "Scenario")}`;
     }
     if (countEl) {
-      countEl.textContent = `Question ${qState.curNum} of ${qState.totalSteps}`;
+      countEl.textContent = qState.badgeText;
     }
     if (fillEl) {
-      fillEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      fillEl.style.transform = `scaleX(${qState.progressRatio.toFixed(4)})`;
     }
     if (qSlot) {
       qSlot.innerHTML = renderQuizQuestionSlotHtml(ob.step, qState);
-      triggerDirectionalSlide(qSlot, _obDir);
+      if (_obDir !== "stay") triggerDirectionalSlide(qSlot, _obDir);
     }
     return;
   }
@@ -1903,6 +2023,26 @@ function commitPersonBAndExit(ob) {
   });
 }
 
+function finishSingleMetricAndExit(ob) {
+  if (ob.mode === "couple" && ob.slot === "b") {
+    commitPersonBAndExit(ob);
+    return;
+  }
+  if (!hasAtLeastOneActiveMetric(ob.draftA)) {
+    _appActions.exitOnboardingToAlmanac?.();
+    return;
+  }
+  ob.error = "";
+  _appActions.commitOnboardingPassport?.({
+    mode: ob.mode,
+    relationshipContext: ob.relationshipContext,
+    inputA: cloneObj(ob.draftA),
+    inputB: ob.mode === "couple" && hasAtLeastOneActiveMetric(ob.draftB) ? cloneObj(ob.draftB) : null,
+    provenanceA: cloneObj(ob.provA),
+    provenanceB: cloneObj(ob.provB)
+  });
+}
+
 function advanceOnboardingStep(nextStep, ob) {
   const isPersonB = ob.mode === "couple" && ob.slot === "b";
   if (isPersonB && nextStep === "summary") {
@@ -1911,10 +2051,16 @@ function advanceOnboardingStep(nextStep, ob) {
   }
   _obDir = "forward";
   ob.error = "";
+  ob.manualReturnSubMode = "choose";
   ob.step = nextStep;
   ob.subMode = isPersonB && (nextStep === "mbti" || nextStep === "enneagram" || nextStep === "instinct")
     ? "manual"
     : "choose";
+  if (nextStep === "enneagram") {
+    const dNext = getObDraft();
+    ob.selectedManualCore = dNext.ennCore || null;
+    ob.selectedManualWing = dNext.ennWing || "";
+  }
   renderOnboardingScreen();
 }
 
@@ -1957,6 +2103,10 @@ export function setupOnboardingEvents(appActions) {
       return;
     }
     if (act === "step-back") {
+      if (ob.returnAfterConfirm) {
+        _appActions.exitOnboardingToAlmanac?.();
+        return;
+      }
       syncOnboardingBirthFromDom();
       const d = getObDraft();
       const prev = getPrevStepBefore(ob.step, ob, d);
@@ -1970,7 +2120,14 @@ export function setupOnboardingEvents(appActions) {
       }
       _obDir = "back";
       ob.step = prev;
-      ob.subMode = "choose";
+      const isPersonBPrev = ob.mode === "couple" && ob.slot === "b" && (prev === "mbti" || prev === "enneagram" || prev === "instinct");
+      ob.subMode = isPersonBPrev ? "manual" : "choose";
+      ob.manualReturnSubMode = "choose";
+      if (prev === "enneagram") {
+        const dPrev = getObDraft();
+        ob.selectedManualCore = dPrev.ennCore || null;
+        ob.selectedManualWing = dPrev.ennWing || "";
+      }
       ob.error = "";
       renderOnboardingScreen();
       return;
@@ -2090,20 +2247,30 @@ export function setupOnboardingEvents(appActions) {
       advanceOnboardingStep("mbti", ob);
       return;
     }
+    if (act === "keep-metric") {
+      if (ob.returnAfterConfirm) {
+        _appActions.exitOnboardingToAlmanac?.();
+        return;
+      }
+      const k = btn.getAttribute("data-kind");
+      const d = getObDraft();
+      advanceOnboardingStep(getNextStepAfter(k, d), ob);
+      return;
+    }
     if (act === "skip-metric") {
+      if (ob.returnAfterConfirm) {
+        _appActions.exitOnboardingToAlmanac?.();
+        return;
+      }
       const k = btn.getAttribute("data-kind");
       const d = getObDraft();
       const prov = getObProv();
-      if (k === "mbti") {
-        d.mbti = "";
+      if (k === "mbti" && !d.mbti) {
         prov.mbti = "skipped";
-      } else if (k === "enneagram") {
-        d.ennCore = null;
-        d.ennWing = "";
+      } else if (k === "enneagram" && !d.ennCore) {
         prov.enneagram = "skipped";
         prov.wing = "skipped";
-      } else if (k === "instinct") {
-        d.instinct = "";
+      } else if (k === "instinct" && !d.instinct) {
         prov.instinct = "skipped";
       }
       advanceOnboardingStep(getNextStepAfter(k, d), ob);
@@ -2111,6 +2278,14 @@ export function setupOnboardingEvents(appActions) {
     }
     if (act === "save-person-b-home") {
       syncOnboardingBirthFromDom();
+      if (ob.step === "enneagram" && ob.selectedManualCore && ENNEAGRAM_CORES[ob.selectedManualCore]) {
+        const dB = getObDraft();
+        dB.ennCore = ob.selectedManualCore;
+        const validWings = ENNEAGRAM_CORES[ob.selectedManualCore].wings;
+        dB.ennWing = validWings.includes(ob.selectedManualWing) ? ob.selectedManualWing : "";
+        getObProv().enneagram = "manual";
+        getObProv().wing = dB.ennWing ? "manual" : "skipped";
+      }
       commitPersonBAndExit(ob);
       return;
     }
@@ -2119,6 +2294,7 @@ export function setupOnboardingEvents(appActions) {
       _obDir = "forward";
       ob.step = k;
       ob.subMode = "quiz";
+      ob.manualReturnSubMode = "choose";
       ob.quizCursor = 0;
       ob.quizAnswers = {};
       ob.tiebreakerQuestion = null;
@@ -2131,16 +2307,41 @@ export function setupOnboardingEvents(appActions) {
     if (act === "start-manual") {
       const k = btn.getAttribute("data-kind");
       _obDir = "forward";
+      ob.manualReturnSubMode = ob.step === k && (ob.subMode === "quiz" || ob.subMode === "result") ? ob.subMode : "choose";
       ob.step = k;
       ob.subMode = "manual";
-      if (k === "enneagram") ob.selectedManualCore = getObDraft().ennCore || null;
+      if (k === "enneagram") {
+        const dCur = getObDraft();
+        ob.selectedManualCore = dCur.ennCore || null;
+        ob.selectedManualWing = dCur.ennWing || "";
+      }
+      renderOnboardingScreen();
+      return;
+    }
+    if (act === "back-from-manual") {
+      _obDir = "back";
+      ob.subMode = ob.manualReturnSubMode === "quiz" || ob.manualReturnSubMode === "result" ? ob.manualReturnSubMode : "choose";
+      ob.manualReturnSubMode = "choose";
       renderOnboardingScreen();
       return;
     }
     if (act === "back-to-choose") {
       _obDir = "back";
+      ob.manualReturnSubMode = "choose";
       ob.subMode = "choose";
       renderOnboardingScreen();
+      return;
+    }
+    if (act === "instinct-next") {
+      _obDir = "forward";
+      if (ob.quizCursor + 1 < INSTINCT_SCENARIOS.length) {
+        ob.quizCursor++;
+        renderOnboardingScreen();
+      } else {
+        ob.quizResult = scoreInstinctAssessment(ob.quizAnswers);
+        ob.subMode = "result";
+        renderOnboardingScreen();
+      }
       return;
     }
     if (act === "answer-quiz") {
@@ -2149,20 +2350,36 @@ export function setupOnboardingEvents(appActions) {
       const val = btn.getAttribute("data-val") ?? "";
       const isWing = btn.getAttribute("data-wing") === "1";
 
-      if (isWing) ob.wingAnswers[qid] = val;
-      else ob.quizAnswers[qid] = val;
-      _obDir = "forward";
-
-      if (k === "mbti") {
-        if (ob.quizCursor + 1 < MBTI_SCENARIOS.length) {
-          ob.quizCursor++;
+      if (k === "instinct") {
+        const prev = ob.quizAnswers[qid] && typeof ob.quizAnswers[qid] === "object"
+          ? ob.quizAnswers[qid]
+          : { most: "", least: "" };
+        if (prev.most && prev.least) {
+          if (prev.least === val) {
+            ob.quizAnswers[qid] = { most: prev.most, least: "" };
+          } else if (prev.most === val) {
+            ob.quizAnswers[qid] = { most: "", least: "" };
+          } else {
+            ob.quizAnswers[qid] = { most: val, least: "" };
+          }
+          _obDir = "stay";
           renderOnboardingScreen();
-        } else {
-          ob.quizResult = scoreMbtiAssessment(ob.quizAnswers);
-          ob.subMode = "result";
-          renderOnboardingScreen();
+          return;
         }
-      } else if (k === "instinct") {
+        if (!prev.most) {
+          ob.quizAnswers[qid] = { most: val, least: "" };
+          _obDir = "stay";
+          renderOnboardingScreen();
+          return;
+        }
+        if (prev.most === val) {
+          ob.quizAnswers[qid] = { most: "", least: "" };
+          _obDir = "stay";
+          renderOnboardingScreen();
+          return;
+        }
+        ob.quizAnswers[qid] = { most: prev.most, least: val };
+        _obDir = "forward";
         if (ob.quizCursor + 1 < INSTINCT_SCENARIOS.length) {
           ob.quizCursor++;
           renderOnboardingScreen();
@@ -2171,21 +2388,50 @@ export function setupOnboardingEvents(appActions) {
           ob.subMode = "result";
           renderOnboardingScreen();
         }
+        return;
+      }
+
+      if (isWing) ob.wingAnswers[qid] = val;
+      else ob.quizAnswers[qid] = val;
+      _obDir = "forward";
+
+      if (k === "mbti") {
+        const activeQs = getActiveMbtiScenarios(ob.quizAnswers);
+        for (const q of MBTI_SCENARIOS) {
+          if (q.tiebreakAxis && !activeQs.some(aq => aq.id === q.id)) {
+            delete ob.quizAnswers[q.id];
+          }
+        }
+        if (ob.quizCursor + 1 < activeQs.length) {
+          ob.quizCursor++;
+          renderOnboardingScreen();
+        } else {
+          ob.quizResult = scoreMbtiAssessment(ob.quizAnswers);
+          ob.subMode = "result";
+          renderOnboardingScreen();
+        }
       } else if (k === "enneagram") {
-        const coreLen = ENNEAGRAM_CORE_SCENARIOS.length;
-        if (ob.quizCursor + 1 < coreLen) {
+        const info = getEnneagramPhaseInfo(ob);
+        if (ob.quizCursor + 1 < info.coreCount) {
           ob.quizCursor++;
           renderOnboardingScreen();
-        } else if (ob.quizCursor + 1 === coreLen) {
-          const coreRes = scoreEnneagramCore(ob.quizAnswers);
-          ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(coreRes.rankedCores);
-          ob.quizCursor++;
+        } else if (ob.quizCursor + 1 === info.coreCount) {
+          if (info.needsTie) {
+            ob.tiebreakerQuestion = buildEnneagramTiebreakerQuestion(info.preTieRes.rankedCores);
+            ob.quizCursor = info.coreCount;
+          } else {
+            ob.tiebreakerQuestion = null;
+            delete ob.quizAnswers[ENNEAGRAM_TIEBREAKER_ID];
+            ob.wingCore = info.preTieRes.topCore.num;
+            ob.quizResult = { ...info.preTieRes, selectedWing: "" };
+            ob.quizCursor = info.wingCursor;
+          }
           renderOnboardingScreen();
-        } else if (ob.quizCursor + 1 === coreLen + 1) {
+        } else if (info.needsTie && ob.quizCursor + 1 === info.wingCursor) {
           const coreRes = scoreEnneagramCore(ob.quizAnswers);
           ob.wingCore = coreRes.topCore.num;
           ob.quizResult = { ...coreRes, selectedWing: "" };
-          ob.quizCursor++;
+          ob.quizCursor = info.wingCursor;
           renderOnboardingScreen();
         } else {
           const coreRes = scoreEnneagramCore(ob.quizAnswers);
@@ -2197,13 +2443,34 @@ export function setupOnboardingEvents(appActions) {
       }
       return;
     }
+    if (act === "result-back") {
+      const k = btn.getAttribute("data-kind") || ob.step;
+      _obDir = "back";
+      ob.subMode = "quiz";
+      if (k === "mbti") {
+        const activeQs = getActiveMbtiScenarios(ob.quizAnswers);
+        ob.quizCursor = Math.max(0, activeQs.length - 1);
+      } else if (k === "instinct") {
+        ob.quizCursor = Math.max(0, INSTINCT_SCENARIOS.length - 1);
+      } else if (k === "enneagram") {
+        ob.quizCursor = getEnneagramPhaseInfo(ob).wingCursor;
+      }
+      renderOnboardingScreen();
+      return;
+    }
     if (act === "quiz-back") {
       _obDir = "back";
       if (ob.quizCursor > 0) {
         ob.quizCursor--;
-        if (ob.step === "enneagram" && ob.quizCursor < ENNEAGRAM_CORE_SCENARIOS.length) {
-          ob.tiebreakerQuestion = null;
-          delete ob.quizAnswers.e5;
+        if (ob.step === "enneagram") {
+          const info = getEnneagramPhaseInfo(ob);
+          if (ob.quizCursor < info.wingCursor) {
+            ob.wingAnswers = {};
+          }
+          if (ob.quizCursor < info.coreCount) {
+            ob.tiebreakerQuestion = null;
+            delete ob.quizAnswers[ENNEAGRAM_TIEBREAKER_ID];
+          }
         }
         renderOnboardingScreen();
       } else {
@@ -2216,6 +2483,7 @@ export function setupOnboardingEvents(appActions) {
       const c = Number(btn.getAttribute("data-core"));
       if (ENNEAGRAM_CORES[c]) {
         ob.wingCore = c;
+        ob.wingAnswers = {};
         if (ob.quizResult) ob.quizResult.selectedWing = "";
         renderOnboardingScreen();
       }
@@ -2249,6 +2517,10 @@ export function setupOnboardingEvents(appActions) {
         d.instinct = val;
         prov.instinct = "assessed";
       }
+      if (ob.returnAfterConfirm) {
+        finishSingleMetricAndExit(ob);
+        return;
+      }
       advanceOnboardingStep(getNextStepAfter(k, d), ob);
       return;
     }
@@ -2258,6 +2530,10 @@ export function setupOnboardingEvents(appActions) {
         const d = getObDraft();
         d.mbti = code;
         getObProv().mbti = "manual";
+        if (ob.returnAfterConfirm) {
+          finishSingleMetricAndExit(ob);
+          return;
+        }
         advanceOnboardingStep(getNextStepAfter("mbti", d), ob);
       }
       return;
@@ -2265,30 +2541,34 @@ export function setupOnboardingEvents(appActions) {
     if (act === "pick-manual-enn") {
       const core = Number(btn.getAttribute("data-core"));
       if (ENNEAGRAM_CORES[core]) {
-        const d = getObDraft();
         ob.selectedManualCore = core;
-        d.ennCore = core;
-        if (d.ennWing && !ENNEAGRAM_CORES[core].wings.includes(d.ennWing)) {
-          d.ennWing = "";
+        if (ob.selectedManualWing && !ENNEAGRAM_CORES[core].wings.includes(ob.selectedManualWing)) {
+          ob.selectedManualWing = "";
         }
-        getObProv().enneagram = "manual";
         renderOnboardingScreen();
       }
       return;
     }
     if (act === "pick-manual-wing") {
       const w = btn.getAttribute("data-wing") || "";
-      const d = getObDraft();
-      d.ennWing = w;
-      getObProv().wing = w ? "manual" : "skipped";
+      ob.selectedManualWing = w;
       renderOnboardingScreen();
       return;
     }
     if (act === "save-manual-enn") {
       const d = getObDraft();
-      if (ob.selectedManualCore) d.ennCore = ob.selectedManualCore;
-      getObProv().enneagram = "manual";
-      if (!d.ennWing) getObProv().wing = "skipped";
+      const core = ob.selectedManualCore || d.ennCore || null;
+      if (core && ENNEAGRAM_CORES[core]) {
+        d.ennCore = core;
+        const validW = ENNEAGRAM_CORES[core].wings;
+        d.ennWing = validW.includes(ob.selectedManualWing) ? ob.selectedManualWing : "";
+        getObProv().enneagram = "manual";
+        getObProv().wing = d.ennWing ? "manual" : "skipped";
+      }
+      if (ob.returnAfterConfirm) {
+        finishSingleMetricAndExit(ob);
+        return;
+      }
       advanceOnboardingStep(getNextStepAfter("enneagram", d), ob);
       return;
     }
@@ -2298,6 +2578,10 @@ export function setupOnboardingEvents(appActions) {
         const d = getObDraft();
         d.instinct = code;
         getObProv().instinct = "manual";
+        if (ob.returnAfterConfirm) {
+          finishSingleMetricAndExit(ob);
+          return;
+        }
         advanceOnboardingStep(getNextStepAfter("instinct", d), ob);
       }
       return;
@@ -2310,6 +2594,10 @@ export function setupOnboardingEvents(appActions) {
       ob.subMode = ob.mode === "couple" && ob.slot === "b" && (targetStep === "mbti" || targetStep === "enneagram" || targetStep === "instinct")
         ? "manual"
         : "choose";
+      ob.manualReturnSubMode = "choose";
+      const dEdit = getObDraft();
+      ob.selectedManualCore = dEdit.ennCore || null;
+      ob.selectedManualWing = dEdit.ennWing || "";
       ob.error = "";
       renderOnboardingScreen();
       return;
@@ -2322,6 +2610,8 @@ export function setupOnboardingEvents(appActions) {
       ob.draftB = createEmptyInputDraft();
       ob.provB = createEmptyProvenance();
       ob.selectedManualCore = null;
+      ob.selectedManualWing = "";
+      ob.manualReturnSubMode = "choose";
       ob.step = "rel_context";
       ob.subMode = "choose";
       ob.error = "";

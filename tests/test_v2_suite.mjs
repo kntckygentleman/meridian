@@ -6,12 +6,16 @@ import test from "node:test";
 
 import { chartSystemCode, decodeShareFragment, encodeShareFragment, interpolateNames, mergeAiCoupleData } from "../src/api.js";
 import {
+  ASSESSMENT_COUNTS,
   ENNEAGRAM_CORE_FEAR_PROMPTS,
   ENNEAGRAM_CORE_SCENARIOS,
+  ENNEAGRAM_TIEBREAKER_ID,
   ENNEAGRAM_WING_SCENARIOS,
   INSTINCT_SCENARIOS,
   MBTI_SCENARIOS,
   buildEnneagramTiebreakerQuestion,
+  getActiveMbtiScenarios,
+  needsEnneagramTiebreaker,
   scoreEnneagramCore,
   scoreEnneagramWing,
   scoreInstinctAssessment,
@@ -498,20 +502,42 @@ test("Voice-Guard, Anti-Tabloid-Magi, Per-Field Sanitizer, & 5-Word Stem Diversi
   }
 });
 
-test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + adaptive fear check + 1 wing, 6 Instinct stacks) & pedagogy voice audit", () => {
-  // 1. Validate 100% of assessment prompts, options, core-fear prompts, and system explainers under pedagogy rules
-  assert.equal(MBTI_SCENARIOS.length, 6);
-  assert.equal(ENNEAGRAM_CORE_SCENARIOS.length, 4);
-  assert.equal(INSTINCT_SCENARIOS.length, 4);
+test("Scenario Assessments (adaptive 8-12 binary MBTI, 6 canonical Enneagram + conditional inner drive + 9 wings, 5 Most/Least Instincts) & exhaustive monotonicity tests", () => {
+  // 1. Validate 100% of assessment copy under pedagogy rules + word-count budgets + rotated option slots
+  assert.equal(MBTI_SCENARIOS.length, 12);
+  assert.equal(MBTI_SCENARIOS.filter(q => !q.tiebreakAxis).length, 8);
+  assert.equal(ENNEAGRAM_CORE_SCENARIOS.length, 6);
+  assert.equal(INSTINCT_SCENARIOS.length, 5);
+  assert.equal(ASSESSMENT_COUNTS.mbti.shortRange, "8-12 Qs");
+  assert.equal(ASSESSMENT_COUNTS.enneagram.shortRange, "7-8 Qs");
+  assert.equal(ASSESSMENT_COUNTS.instinct.shortRange, "5 Qs");
+
+  const countWords = txt => String(txt || "").trim().split(/\s+/).filter(Boolean).length;
 
   for (const q of MBTI_SCENARIOS) {
+    assert.equal(q.options.length, 2, `${q.id} must be an honest binary choice`);
+    assert.equal(validateProse(q.chapter, { mode: "pedagogy" }).ok, true, `${q.id}.chapter`);
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+    assert.equal(Boolean(q.whyHint), false, `${q.id} should omit staged whyHint clutter`);
+    for (const o of q.options) {
+      assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+      assert.ok(countWords(o.text) <= 15, `${q.id}.${o.id} exceeds concise option budget (${countWords(o.text)} words)`);
+    }
   }
   for (const q of ENNEAGRAM_CORE_SCENARIOS) {
+    assert.equal(validateProse(q.chapter, { mode: "pedagogy" }).ok, true, `${q.id}.chapter`);
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+    assert.equal(Boolean(q.whyHint), false, `${q.id} should omit staged whyHint clutter`);
+    for (const o of q.options) {
+      assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+      assert.ok(countWords(o.text) <= 14, `${q.id}.${o.id} exceeds concise option budget (${countWords(o.text)} words)`);
+    }
   }
+  const sampleTieQ = buildEnneagramTiebreakerQuestion();
+  assert.equal(sampleTieQ.id, ENNEAGRAM_TIEBREAKER_ID);
+  assert.equal(validateProse(sampleTieQ.chapter, { mode: "pedagogy" }).ok, true, "e_tie.chapter");
+  assert.equal(validateProse(sampleTieQ.prompt, { mode: "pedagogy" }).ok, true, "e_tie.prompt");
+  assert.equal(validateProse(sampleTieQ.whyHint, { mode: "pedagogy" }).ok, true, "e_tie.whyHint");
   for (const [coreStr, txt] of Object.entries(ENNEAGRAM_CORE_FEAR_PROMPTS)) {
     assert.equal(validateProse(txt, { mode: "pedagogy" }).ok, true, `Fear ${coreStr}`);
   }
@@ -519,79 +545,286 @@ test("Scenario Assessments (all 16 MBTI types, 9 Enneagram cores + adaptive fear
     assert.equal(qs.length, 1);
     for (const q of qs) {
       assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}`);
-      for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}.${o.wing}`);
+      for (const o of q.options) {
+        assert.equal(/^[1-9]w[1-9]:/.test(o.text), false, `${coreStr}.${q.id}.${o.wing} jargon prefix`);
+        assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${coreStr}.${q.id}.${o.wing}`);
+        assert.ok(countWords(o.text) <= 15, `${coreStr}.${q.id}.${o.wing} exceeds concise option budget`);
+      }
     }
   }
+  const firstSlots = new Set();
   for (const q of INSTINCT_SCENARIOS) {
+    assert.equal(q.mode, "rank2", `${q.id} must use Most/Least rank2 mode`);
+    assert.equal(validateProse(q.chapter, { mode: "pedagogy" }).ok, true, `${q.id}.chapter`);
     assert.equal(validateProse(q.prompt, { mode: "pedagogy" }).ok, true, q.id);
-    for (const o of q.options) assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+    firstSlots.add(q.options[0].id);
+    for (const o of q.options) {
+      assert.equal(validateProse(o.text, { mode: "pedagogy" }).ok, true, `${q.id}.${o.id}`);
+      assert.ok(countWords(o.text) <= 14, `${q.id}.${o.id} exceeds concise option budget`);
+    }
   }
+  assert.equal(firstSlots.size, 3, "Expected all 3 instincts to rotate through the first option slot");
+
   for (const [k, ex] of Object.entries(SYSTEM_EXPLAINERS)) {
     assert.equal(validateProse(ex.summary, { mode: "pedagogy" }).ok, true, k);
     assert.equal(validateProse(ex.tip, { mode: "pedagogy" }).ok, true, k);
   }
 
-  // 2. Test all 16 MBTI types converge #1 + verify Ni+Ti+I+P -> INTP (not ISTP)
+  // 2. MBTI: all 16 types (adaptive 8-Q fast path + 2-1 split tiebreakers) + exhaustive 4,096 complete 12-item majority check
   for (const t of Object.values(MBTI_TYPES)) {
-    const [dom, aux] = t.stack;
-    const isPerc = ["Ni", "Ne", "Si", "Se"].includes(dom);
-    const pFn = isPerc ? dom : aux;
-    const jFn = isPerc ? aux : dom;
-    const ans = {
-      m1: pFn.toLowerCase(),
-      m2: pFn.toLowerCase(),
-      m3: jFn.toLowerCase(),
-      m4: jFn.toLowerCase(),
-      m5: t.code[0].toLowerCase(),
-      m6: t.code[3].toLowerCase()
-    };
-    const res = scoreMbtiAssessment(ans);
-    assert.equal(res.topMatch.code, t.code, `Expected ${t.code}, got ${res.topMatch.code}`);
-  }
-  const niTiEdge = scoreMbtiAssessment({ m1: "ni", m2: "ni", m3: "ti", m4: "ti", m5: "i", m6: "p" });
-  assert.equal(niTiEdge.topMatch.code, "INTP", `Expected INTP on Ni+Ti+I+P, got ${niTiEdge.topMatch.code}`);
+    const [eL, sL, tL, jL] = t.code.toLowerCase().split("");
+    const clearBase = { m1: eL, m2: eL, m3: sL, m4: sL, m5: tL, m6: tL, m7: jL, m8: jL };
+    assert.equal(getActiveMbtiScenarios(clearBase).length, 8, `2-0 sweep for ${t.code} should skip all 4 tiebreakers`);
+    const fastRes = scoreMbtiAssessment(clearBase);
+    assert.equal(fastRes.topMatch.code, t.code, `Expected ${t.code} on 8-Q sweep, got ${fastRes.topMatch.code}`);
+    assert.equal(fastRes.isTie, false);
+    assert.equal(fastRes.hasCloseRunnerUp, false, `Decisive 2-0 sweep for ${t.code} must not fabricate a Close Runner-Up`);
+    assert.equal(fastRes.runnerUp, null);
+    assert.equal(fastRes.narrowAxes.length, 0);
 
-  // 3. Test all 9 Enneagram cores converge #1 via 4 orthogonal AG(2,3) triads + adaptive tiebreaker + 1-question wing
-  const triadAnswers = {
-    1: { e1: "gut", e2: "comp", e3: "dutiful", e4: "frust" },
-    2: { e1: "heart", e2: "pos", e3: "dutiful", e4: "reject" },
-    3: { e1: "heart", e2: "comp", e3: "assertive", e4: "attach" },
-    4: { e1: "heart", e2: "react", e3: "withdrawn", e4: "frust" },
-    5: { e1: "head", e2: "comp", e3: "withdrawn", e4: "reject" },
-    6: { e1: "head", e2: "react", e3: "dutiful", e4: "attach" },
-    7: { e1: "head", e2: "pos", e3: "assertive", e4: "frust" },
-    8: { e1: "gut", e2: "react", e3: "assertive", e4: "reject" },
-    9: { e1: "gut", e2: "pos", e3: "withdrawn", e4: "attach" }
+    // Trigger single-axis 1-1 split on J/P -> adaptive path asks exactly 9 questions and picks J/P neighbor (never alphabetical)
+    const altJ = jL === "j" ? "p" : "j";
+    const splitJP = { ...clearBase, m8: altJ };
+    const activeJP = getActiveMbtiScenarios(splitJP);
+    assert.equal(activeJP.length, 9);
+    assert.equal(activeJP[8].id, "m12");
+    const splitRes = scoreMbtiAssessment({ ...splitJP, m12: jL });
+    assert.equal(splitRes.topMatch.code, t.code);
+    assert.equal(splitRes.hasCloseRunnerUp, true);
+    assert.equal(splitRes.runnerUp.code, `${t.code.slice(0, 3)}${altJ.toUpperCase()}`);
+  }
+
+  // Falsifying non-alphabetical runner-up test on late-alphabet ISFP (alphabetical neighbor ESFP must NOT win when SN/TF/JP is narrowest)
+  const isfpBase = { m1: "i", m2: "i", m3: "s", m4: "s", m5: "f", m6: "f", m7: "p", m8: "p" };
+  assert.equal(scoreMbtiAssessment({ ...isfpBase, m4: "n", m10: "s" }).runnerUp.code, "INFP");
+  assert.equal(scoreMbtiAssessment({ ...isfpBase, m6: "t", m11: "f" }).runnerUp.code, "ISTP");
+  assert.equal(scoreMbtiAssessment({ ...isfpBase, m8: "j", m12: "p" }).runnerUp.code, "ISFJ");
+
+  // Falsifying stale tiebreaker & partial 1-1 SN/TF tie tests:
+  // 1) Stale tiebreaker on a 2-0 base axis must be ignored by scoreMbtiAssessment
+  const staleMbti = scoreMbtiAssessment({ ...isfpBase, m9: "e" });
+  assert.equal(staleMbti.hasCloseRunnerUp, false, "Stale m9 on 2-0 EI base must not fabricate a close runner-up");
+  assert.equal(staleMbti.runnerUp, null);
+  // 2) Partial 1-1 tie on SN or TF must never produce duplicate runnerUp === topMatch
+  const partialSnTie = scoreMbtiAssessment({ m1: "e", m2: "e", m3: "s", m4: "n", m5: "t", m6: "t", m7: "j", m8: "j" });
+  assert.ok(partialSnTie.runnerUp && partialSnTie.runnerUp.code !== partialSnTie.topMatch.code, "Partial 1-1 SN tie must never duplicate topMatch as runnerUp");
+  const partialTfTie = scoreMbtiAssessment({ m1: "e", m2: "e", m3: "s", m4: "s", m5: "t", m6: "f", m7: "j", m8: "j" });
+  assert.ok(partialTfTie.runnerUp && partialTfTie.runnerUp.code !== partialTfTie.topMatch.code, "Partial 1-1 TF tie must never duplicate topMatch as runnerUp");
+
+  // Exhaustive MBTI majority monotonicity across all 4,096 (2^12) complete binary combinations
+  let mbtiCombos = 0;
+  let mbtiInversions = 0;
+  for (let mask = 0; mask < 4096; mask++) {
+    const bit = idx => (mask >> idx) & 1;
+    const ans = {
+      m1: bit(0) ? "e" : "i", m2: bit(1) ? "e" : "i", m9: bit(2) ? "e" : "i",
+      m3: bit(3) ? "s" : "n", m4: bit(4) ? "s" : "n", m10: bit(5) ? "s" : "n",
+      m5: bit(6) ? "t" : "f", m6: bit(7) ? "t" : "f", m11: bit(8) ? "t" : "f",
+      m7: bit(9) ? "j" : "p", m8: bit(10) ? "j" : "p", m12: bit(11) ? "j" : "p"
+    };
+    const expCode =
+      (bit(0) + bit(1) + bit(2) >= 2 ? "E" : "I") +
+      (bit(3) + bit(4) + bit(5) >= 2 ? "S" : "N") +
+      (bit(6) + bit(7) + bit(8) >= 2 ? "T" : "F") +
+      (bit(9) + bit(10) + bit(11) >= 2 ? "J" : "P");
+    const res = scoreMbtiAssessment(ans);
+    mbtiCombos++;
+    if (res.topMatch.code !== expCode) mbtiInversions++;
+  }
+  assert.equal(mbtiCombos, 4096);
+  assert.equal(mbtiInversions, 0, `Expected 0 MBTI axis inversions across 4,096 combos, got ${mbtiInversions}`);
+
+  // Exhaustive adaptive-path equivalence across all 256 base-8 combinations (tiebreakers only on 1-1 splits)
+  for (let baseMask = 0; baseMask < 256; baseMask++) {
+    const bit = idx => (baseMask >> idx) & 1;
+    const baseAns = {
+      m1: bit(0) ? "e" : "i", m2: bit(1) ? "e" : "i",
+      m3: bit(2) ? "s" : "n", m4: bit(3) ? "s" : "n",
+      m5: bit(4) ? "t" : "f", m6: bit(5) ? "t" : "f",
+      m7: bit(6) ? "j" : "p", m8: bit(7) ? "j" : "p"
+    };
+    const expectedSplits = (bit(0) !== bit(1) ? 1 : 0) + (bit(2) !== bit(3) ? 1 : 0) + (bit(4) !== bit(5) ? 1 : 0) + (bit(6) !== bit(7) ? 1 : 0);
+    assert.equal(getActiveMbtiScenarios(baseAns).length, 8 + expectedSplits);
+  }
+
+  // 3. Enneagram: all 9 canonical triad types + conditional e_tie skip on >=5.0 leads across all 729 (3^6) combos + all 9 wings
+  const coreScenarioAnswers = {
+    1: { e1: "comp", e2: "comp", e3: "dutiful", e4: "dutiful", e5: "gut", e6: "gut" },
+    2: { e1: "pos", e2: "pos", e3: "dutiful", e4: "dutiful", e5: "heart", e6: "heart" },
+    3: { e1: "comp", e2: "comp", e3: "assertive", e4: "assertive", e5: "heart", e6: "heart" },
+    4: { e1: "react", e2: "react", e3: "withdrawn", e4: "withdrawn", e5: "heart", e6: "heart" },
+    5: { e1: "comp", e2: "comp", e3: "withdrawn", e4: "withdrawn", e5: "head", e6: "head" },
+    6: { e1: "react", e2: "react", e3: "dutiful", e4: "dutiful", e5: "head", e6: "head" },
+    7: { e1: "pos", e2: "pos", e3: "assertive", e4: "assertive", e5: "head", e6: "head" },
+    8: { e1: "react", e2: "react", e3: "assertive", e4: "assertive", e5: "gut", e6: "gut" },
+    9: { e1: "pos", e2: "pos", e3: "withdrawn", e4: "withdrawn", e5: "gut", e6: "gut" }
   };
-  for (const [cStr, ans] of Object.entries(triadAnswers)) {
+  for (const [cStr, ans] of Object.entries(coreScenarioAnswers)) {
     const res = scoreEnneagramCore(ans);
     assert.equal(res.topCore.num, Number(cStr), `Expected Enneagram ${cStr}, got ${res.topCore.num}`);
-    assert.ok(res.topCore.score > res.runnerUpCore.score + 5, `Expected clean AG(2,3) separation for ${cStr}`);
+    assert.ok(res.topCore.score >= res.runnerUpCore.score + 10, `Expected >=10-pt canonical triad separation for ${cStr}`);
+    assert.equal(needsEnneagramTiebreaker(res), false, `Clear 10-pt sweep for Type ${cStr} must skip e_tie`);
   }
-  const mixedRes = scoreEnneagramCore({ e1: "head", e2: "comp", e3: "dutiful", e4: "attach" });
-  const tbQ = buildEnneagramTiebreakerQuestion(mixedRes.rankedCores);
+  // Exhaustive 729-combo check: skips e_tie on 5.0+ leads (117 combos), shows e_tie on every close/tied lead (612 combos)
+  const hOpts = ["comp", "pos", "react"];
+  const rOpts = ["assertive", "dutiful", "withdrawn"];
+  const cOpts = ["gut", "heart", "head"];
+  let ennSkipped = 0;
+  let ennShown = 0;
+  for (const e1 of hOpts) for (const e2 of hOpts) for (const e3 of rOpts) for (const e4 of rOpts) for (const e5 of cOpts) for (const e6 of cOpts) {
+    const res = scoreEnneagramCore({ e1, e2, e3, e4, e5, e6 });
+    const gap = Math.round((res.topCore.score - res.runnerUpCore.score) * 100) / 100;
+    if (needsEnneagramTiebreaker(res)) {
+      assert.ok(gap < 5, `Expected gap < 5 when tiebreaker shown, got ${gap}`);
+      ennShown++;
+    } else {
+      assert.ok(gap >= 5, `Expected gap >= 5 when tiebreaker skipped, got ${gap}`);
+      ennSkipped++;
+    }
+  }
+  assert.equal(ennSkipped, 117);
+  assert.equal(ennShown, 612);
+
+  // Falsifying stale e_tie gate test: clear 10.0-pt and 5.0-pt leads MUST ignore stale e_tie inside scoreEnneagramCore
+  const staleSweepRes = scoreEnneagramCore({ ...coreScenarioAnswers[5], [ENNEAGRAM_TIEBREAKER_ID]: "core_4" });
+  assert.equal(staleSweepRes.topCore.num, 5, "scoreEnneagramCore must ignore stale e_tie on 10-pt sweep");
+  assert.equal(staleSweepRes.tiebreakerApplied, false);
+  const fivePtLeadAns = { e1: "comp", e2: "comp", e3: "withdrawn", e4: "withdrawn", e5: "head", e6: "gut" };
+  const staleFivePtRes = scoreEnneagramCore({ ...fivePtLeadAns, [ENNEAGRAM_TIEBREAKER_ID]: "core_4" });
+  assert.equal(staleFivePtRes.topCore.num, 5, "scoreEnneagramCore must ignore stale e_tie on 5-pt lead");
+  assert.equal(staleFivePtRes.tiebreakerApplied, false);
+
+  // On a close/tied profile (margin 2.5), e_tie shows top 3 and decisively sets topCore without overruling
+  const closeAns = { e1: "comp", e2: "react", e3: "dutiful", e4: "dutiful", e5: "gut", e6: "head" };
+  const preTieRes = scoreEnneagramCore(closeAns);
+  assert.equal(needsEnneagramTiebreaker(preTieRes), true);
+  const tbQ = buildEnneagramTiebreakerQuestion(preTieRes.rankedCores);
+  assert.equal(tbQ.id, ENNEAGRAM_TIEBREAKER_ID);
   assert.equal(tbQ.options.length, 3);
-  const tbResolved = scoreEnneagramCore({ e1: "head", e2: "comp", e3: "dutiful", e4: "attach", e5: "core_6" });
-  assert.equal(tbResolved.topCore.num, 6);
+  const thirdCandidate = tbQ.options[2].coreNum;
+  const decisiveRes = scoreEnneagramCore({ ...closeAns, [ENNEAGRAM_TIEBREAKER_ID]: `core_${thirdCandidate}` });
+  assert.equal(decisiveRes.topCore.num, thirdCandidate, "Decisive e_tie selection must resolve close profiles cleanly");
+  assert.equal(decisiveRes.tiebreakerApplied, true);
 
-  assert.equal(scoreEnneagramWing(5, { w5_1: "5w4" }).wing, "5w4");
-  assert.equal(scoreEnneagramWing(5, { w5_1: "5w6" }).wing, "5w6");
-  assert.equal(scoreEnneagramWing(5, { w5_1: "" }).wing, "");
-
-  // 4. Test all 6 Instinctual stacks converge #1 cleanly without tieOrder bias
-  const stackCases = [
-    ["sp/sx", { i1: "sp", i2: "sx", i3: "sp", i4: "blind_so" }, "so"],
-    ["sp/so", { i1: "sp", i2: "so", i3: "sp", i4: "blind_sx" }, "sx"],
-    ["sx/sp", { i1: "sx", i2: "sp", i3: "sx", i4: "blind_so" }, "so"],
-    ["sx/so", { i1: "sx", i2: "so", i3: "sx", i4: "blind_sp" }, "sp"],
-    ["so/sp", { i1: "so", i2: "sp", i3: "so", i4: "blind_sx" }, "sx"],
-    ["so/sx", { i1: "so", i2: "sx", i3: "so", i4: "blind_sp" }, "sp"]
-  ];
-  for (const [code, ans, expectedBlind] of stackCases) {
-    const res = scoreInstinctAssessment(ans);
-    assert.equal(res.topStack.code, code, `Expected ${code}, got ${res.topStack.code}`);
-    assert.equal(res.blindSpot, expectedBlind);
+  for (const core of Object.values(ENNEAGRAM_CORES)) {
+    const qId = ENNEAGRAM_WING_SCENARIOS[core.num][0].id;
+    const [wA, wB] = core.wings;
+    assert.equal(scoreEnneagramWing(core.num, { [qId]: wA }).wing, wA);
+    assert.equal(scoreEnneagramWing(core.num, { [qId]: wB }).wing, wB);
+    assert.equal(scoreEnneagramWing(core.num, { [qId]: "" }).wing, "");
   }
+
+  // 4. Instincts: all 6 stacks + falsifying consistent-dominant auxiliary test + exhaustive 7,776-combo monotonicity test
+  const stackDefs = [
+    ["sp/sx", "sp", "sx", "so"],
+    ["sp/so", "sp", "so", "sx"],
+    ["sx/sp", "sx", "sp", "so"],
+    ["sx/so", "sx", "so", "sp"],
+    ["so/sp", "so", "sp", "sx"],
+    ["so/sx", "so", "sx", "sp"]
+  ];
+  for (const [code, dom, aux, blind] of stackDefs) {
+    // Consistent dominant picks dom as Most on ALL 5 cards and blind as Least on 3-5 cards -> must identify aux cleanly!
+    const allDomAns = {
+      i1: { most: dom, least: blind },
+      i2: { most: dom, least: blind },
+      i3: { most: dom, least: blind },
+      i4: { most: dom, least: aux },
+      i5: { most: dom, least: aux }
+    };
+    const res = scoreInstinctAssessment(allDomAns);
+    assert.equal(res.topStack.code, code, `Consistent dominant failed for ${code}, got ${res.topStack.code}`);
+    assert.equal(res.blindSpot, blind);
+    assert.ok(res.scores[dom] > res.scores[aux] && res.scores[aux] > res.scores[blind], `Strict order failed for ${code}`);
+
+    // Monotonicity test: a drive picked Most 3 times and Least 0 times must NEVER lose #1
+    const monoAns = {
+      i1: { most: dom, least: blind },
+      i2: { most: dom, least: blind },
+      i3: { most: dom, least: aux },
+      i4: { most: aux, least: blind },
+      i5: { most: aux, least: blind }
+    };
+    const monoRes = scoreInstinctAssessment(monoAns);
+    assert.equal(monoRes.topStack.code, code, `Monotonicity failed for ${code}, got ${monoRes.topStack.code}`);
+  }
+  // Malformed same-drive { most: "sp", least: "sp" } must ignore least instead of self-canceling
+  const malformedRes = scoreInstinctAssessment({ i1: { most: "sp", least: "sp" } });
+  assert.ok(malformedRes.scores.sp > 0);
+
+  // Falsifying clear-sweep Instinct runner-up test: 5-for-5 Most sp + 5-for-5 Least so must NEVER recommend blind-spot sp/so
+  const clearInstSweep = scoreInstinctAssessment({
+    i1: { most: "sp", least: "so" },
+    i2: { most: "sp", least: "so" },
+    i3: { most: "sp", least: "so" },
+    i4: { most: "sp", least: "so" },
+    i5: { most: "sp", least: "so" }
+  });
+  assert.equal(clearInstSweep.topStack.code, "sp/sx");
+  assert.equal(clearInstSweep.blindSpot, "so");
+  assert.equal(clearInstSweep.hasCloseRunnerUp, false, "5-for-5 sweep must not recommend 5-for-5 Least blind spot as Close Runner-Up");
+  assert.equal(clearInstSweep.runnerUpStack, null);
+  // Close 3-2 aux/blind split SHOULD offer a real Close Runner-Up
+  const closeAuxSplit = scoreInstinctAssessment({
+    i1: { most: "sp", least: "so" },
+    i2: { most: "sp", least: "so" },
+    i3: { most: "sp", least: "so" },
+    i4: { most: "sp", least: "sx" },
+    i5: { most: "sp", least: "sx" }
+  });
+  assert.equal(closeAuxSplit.hasCloseRunnerUp, true);
+  assert.equal(closeAuxSplit.runnerUpStack.code, "sp/so");
+
+  // Exhaustive Instinct monotonicity across all 7,776 (6^5) Most/Least combinations
+  const instDrives = ["sp", "sx", "so"];
+  const rankPairs = [];
+  for (const most of instDrives) {
+    for (const least of instDrives) {
+      if (most !== least) rankPairs.push({ most, least });
+    }
+  }
+  let instCombos = 0;
+  let instInversions = 0;
+  for (const i1 of rankPairs) {
+    for (const i2 of rankPairs) {
+      for (const i3 of rankPairs) {
+        for (const i4 of rankPairs) {
+          for (const i5 of rankPairs) {
+            const res = scoreInstinctAssessment({ i1, i2, i3, i4, i5 });
+            instCombos++;
+            for (const d of instDrives) {
+              if (res.mostCounts[d] >= 3 && res.leastCounts[d] === 0 && !res.topStack.code.startsWith(`${d}/`)) {
+                instInversions++;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  assert.equal(instCombos, 7776);
+  assert.equal(instInversions, 0, `Expected 0 Instinct dominance inversions across 7,776 combos, got ${instInversions}`);
+
+  // Falsifier: Multi-axis MBTI splits must flip narrowAxes[0] rather than falling back alphabetically
+  const entjEiJpSplit = scoreMbtiAssessment({
+    m1: "e", m2: "i", m9: "e",
+    m3: "n", m4: "n",
+    m5: "t", m6: "t",
+    m7: "j", m8: "p", m12: "j"
+  });
+  assert.equal(entjEiJpSplit.topMatch.code, "ENTJ");
+  assert.equal(entjEiJpSplit.narrowAxes[0].axis, "EI");
+  assert.equal(entjEiJpSplit.runnerUp.code, "INTJ", `Expected INTJ on EI narrowest split, got ${entjEiJpSplit.runnerUp?.code}`);
+
+  const entjSnTfSplit = scoreMbtiAssessment({
+    m1: "e", m2: "e",
+    m3: "n", m4: "s", m10: "n",
+    m5: "t", m6: "f", m11: "t",
+    m7: "j", m8: "j"
+  });
+  assert.equal(entjSnTfSplit.topMatch.code, "ENTJ");
+  assert.equal(entjSnTfSplit.narrowAxes[0].axis, "SN");
+  assert.equal(entjSnTfSplit.runnerUp.code, "ESTJ", `Expected ESTJ on SN narrowest split, got ${entjSnTfSplit.runnerUp?.code}`);
 });
 
 test("3-Pillar Multisystem Synthesis, Zero-Nag Skipped Metrics, Relationship Contexts (Romantic/Platonic/Professional), & Passport Codec", () => {

@@ -350,8 +350,8 @@ export const SYSTEM_EXPLAINERS = {
   },
   mbti: {
     title: "How Myers-Briggs Works Here",
-    summary: "Four pairs of cognitive habits describe whether your attention focuses inward or outward, gathers facts or patterns, tests logic or values, and prefers open or settled plans.",
-    tip: "Skip noisy stereotypes and focus on your everyday mental habits."
+    summary: "Four pairs of everyday habits describe whether you recharge outward or inward, focus on concrete details or big-picture patterns, weigh logic or personal impact first, and prefer settled or open plans.",
+    tip: "Skip noisy stereotypes and focus on your everyday habits."
   },
   enneagram: {
     title: "How Enneagram Core, Wing & Shifts Work",

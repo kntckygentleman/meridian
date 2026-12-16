@@ -12,6 +12,7 @@ import {
   mergeAiCoupleData,
   mergeAiPortraitData
 } from "./api.js";
+import { ASSESSMENT_COUNTS } from "./assessments.js";
 import { matchBestCity, searchCities } from "./cities-search.js";
 import {
   MANUAL_TIMEZONE_GROUPS,
@@ -3311,7 +3312,7 @@ function renderSetupModal() {
                   <label class="field-label" for="inpMbti" style="margin:0;">Myers-Briggs</label>
                   ${state.modalSlot === "a"
                     ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="mbti" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                        Find mine (6 Qs)
+                        Find mine (${ASSESSMENT_COUNTS.mbti.shortRange})
                       </button>`
                     : ""}
                 </div>
@@ -3326,7 +3327,7 @@ function renderSetupModal() {
                   <label class="field-label" for="inpEnnCore" style="margin:0;">Enneagram Type</label>
                   ${state.modalSlot === "a"
                     ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="enneagram" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                        Find mine (6 Qs)
+                        Find mine (${ASSESSMENT_COUNTS.enneagram.shortRange})
                       </button>`
                     : ""}
                 </div>
@@ -3364,7 +3365,7 @@ function renderSetupModal() {
                   <label class="field-label" for="inpInstinct" style="margin:0;">Instinctual Drives</label>
                   ${state.modalSlot === "a"
                     ? `<button type="button" data-modal-action="launch-modal-quiz" data-kind="instinct" class="btn-text-link" style="font-size:0.75rem;color:var(--air);">
-                        Find mine (4 Qs)
+                        Find mine (${ASSESSMENT_COUNTS.instinct.shortRange})
                       </button>`
                     : ""}
                 </div>
@@ -3812,7 +3813,8 @@ function setupGlobalEvents() {
           seedProvB: cloneObj(state.modalProvB),
           editingPersonId: state.modalSlot === "b" ? state.modalPersonId : null,
           seedRelationshipContext: state.modalRelationshipContext,
-          returnView: "almanac"
+          returnView: "almanac",
+          returnAfterConfirm: Boolean(state.inputA)
         });
         renderAll();
         return;
@@ -4156,29 +4158,34 @@ function setupGlobalEvents() {
         returnView: "almanac"
       });
       renderAll();
-    } else if (action === "launch-onboarding-step") {
+    } else if (action === "launch-onboarding-step" || action === "launch-onboarding-quiz") {
       closeProfilePopover({ silent: true });
-      const targetStep = actionEl.getAttribute("data-step") || "birth_date";
+      const isQuizLaunch = action === "launch-onboarding-quiz";
+      const targetStep = actionEl.getAttribute("data-step") || (isQuizLaunch ? "mbti" : "birth_date");
+      const slot = state.mode === "couple" && state.activeSlot === "b" ? "b" : "a";
+      const isSlotB = slot === "b";
+      const activePerson = isSlotB
+        ? (state.savedPeople || []).find(p => p.id === state.activePersonId) || null
+        : null;
+      const rawDraftB = isSlotB ? (activePerson?.input || state.inputB || null) : null;
+      const rawProvB = isSlotB ? (activePerson?.provenance || state.provenanceB || null) : null;
+      const sub = isQuizLaunch
+        ? (targetStep === "birth" || targetStep === "birth_date" ? "choose" : (isSlotB ? "manual" : "quiz"))
+        : "choose";
       startOnboardingFlow({
         step: targetStep,
-        slot: state.activeSlot,
-        subMode: "choose",
-        fromExisting: Boolean(state.inputA),
-        forceMode: state.mode,
-        returnView: "almanac"
-      });
-      renderAll();
-    } else if (action === "launch-onboarding-quiz") {
-      closeProfilePopover({ silent: true });
-      const targetStep = actionEl.getAttribute("data-step") || "mbti";
-      const sub = targetStep === "birth" || targetStep === "birth_date" ? "choose" : "quiz";
-      startOnboardingFlow({
-        step: targetStep,
-        slot: state.activeSlot,
+        slot,
         subMode: sub,
         fromExisting: Boolean(state.inputA),
         forceMode: state.mode,
-        returnView: "almanac"
+        editingPersonId: isSlotB ? (activePerson?.id || state.activePersonId || null) : null,
+        seedDraftB: rawDraftB ? cloneObj(rawDraftB) : null,
+        seedProvB: rawProvB ? cloneObj(rawProvB) : null,
+        seedRelationshipContext: isSlotB
+          ? (activePerson?.relationshipContext || state.relationshipContext)
+          : state.relationshipContext,
+        returnView: "almanac",
+        returnAfterConfirm: Boolean(state.inputA) && isQuizLaunch && targetStep !== "birth" && targetStep !== "birth_date"
       });
       renderAll();
     } else if (action === "set-rel-context") {
